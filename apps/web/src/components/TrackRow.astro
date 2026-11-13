@@ -271,17 +271,20 @@ const displayArtists = getDisplayArtists(artist, artistId);
     border-radius: 999px;
     display: grid;
     place-items: center;
-    color: var(--ash);
+    color: var(--ink);
+    background: var(--ink-raised);
+    color: var(--ash-dim);
     transition: color 0.15s ease, background 0.15s ease;
   }
 
   .track-row__play:hover {
-    color: var(--ink);
     background: var(--amber);
+    color: var(--ink);
   }
 
   .track-row__play--disabled {
     color: var(--ash-dim);
+    background: transparent;
     cursor: default;
   }
 </style>

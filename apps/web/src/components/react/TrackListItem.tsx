@@ -164,10 +164,10 @@ export default function TrackListItem({
         .tli__heart[aria-pressed='true'] { opacity: 1; color: #ef4a6b; }
         .tli__play {
           width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center;
-          color: var(--ash); transition: color 0.15s ease, background 0.15s ease;
+          color: var(--ash-dim); background: var(--ink-raised); transition: color 0.15s ease, background 0.15s ease;
         }
-        .tli__play:hover { color: var(--ink); background: var(--amber); }
-        .tli__play--disabled { color: var(--ash-dim); cursor: default; }
+        .tli__play:hover { background: var(--amber); color: var(--ink); }
+        .tli__play--disabled { color: var(--ash-dim); background: transparent; cursor: default; }
         .tli__remove {
           width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center;
           color: var(--ash-dim); font-size: 1.05rem; line-height: 1; transition: color 0.15s ease, background 0.15s ease;
