@@ -73,9 +73,18 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       ),
     trending: () => request<Track[]>('/catalog/charts/trending'),
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
-    genre: (slug: string) => request<{ genre: { slug: string; label: string }; tracks: Track[]; albums: Album[] }>(
+    genre: (slug: string) => request<{
+      genre: { slug: string; label: string };
+      tracks: Track[];
+      hasMore: boolean;
+      albums: Album[];
+    }>(
       `/catalog/genres/${encodeURIComponent(slug)}`,
     ),
+    genreTracks: (slug: string, offset: number) =>
+      request<{ tracks: Track[]; hasMore: boolean }>(
+        `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}`,
+      ),
     artist: (id: string) => request<ArtistProfile>(`/catalog/artists/${encodeURIComponent(id)}`),
     resolveArtist: (name: string) =>
       request<Artist>(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`),

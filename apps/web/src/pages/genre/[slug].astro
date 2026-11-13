@@ -3,6 +3,7 @@ import Layout from '../../layouts/Layout.astro';
 import TopBar from '../../components/TopBar.astro';
 import SectionHeader from '../../components/SectionHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
+import SearchTracks from '../../components/react/SearchTracks';
 import { api } from '../../lib/api';
 import { GENRES } from '@music/types';
 
@@ -16,12 +17,14 @@ if (!knownGenre || !slug) {
 }
 
 let tracks: Awaited<ReturnType<typeof api.genre>>['tracks'] = [];
+let hasMore = false;
 let albums: Awaited<ReturnType<typeof api.genre>>['albums'] = [];
 let apiUnreachable = false;
 
 try {
   const result = await api.genre(slug);
   tracks = result.tracks;
+  hasMore = result.hasMore;
   albums = result.albums;
 } catch {
   apiUnreachable = true;
@@ -46,53 +49,38 @@ try {
     ))}
   </div>
 
-  <section class="section">
-    <SectionHeader title="Songs" />
-    {
-      tracks.length > 0 ? (
-        <div class="grid-cards">
-          {tracks.map((t) => (
-            <AlbumCard
-              title={t.title}
-              subtitle={t.artistName}
-              artwork={t.coverUrl}
-              href={`/artist/${t.artistId}`}
-              playable={
-                t.previewUrl
-                  ? {
-                      id: t.id,
-                      artist: t.artistName,
-                      artistId: t.artistId,
-                      genre: t.genre,
-                      album: t.albumTitle,
-                      previewUrl: t.previewUrl,
-                      durationMs: t.durationMs,
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </div>
-      ) : (
-        !apiUnreachable && <p class="empty-state">No {knownGenre.label} tracks found right now.</p>
-      )
-    }
-  </section>
+  {
+    tracks.length > 0 ? (
+      <SearchTracks
+        client:load
+        genreSlug={slug}
+        initialTracks={tracks}
+        hasMore={hasMore}
+      />
+    ) : (
+      <section class="section">
+        <SectionHeader title="Songs" />
+        {!apiUnreachable && <p class="empty-state">No {knownGenre.label} tracks found right now.</p>}
+      </section>
+    )
+  }
 
-  <section class="section">
-    <SectionHeader title="Albums" />
-    {
-      albums.length > 0 ? (
-        <div class="grid-cards">
-          {albums.map((a) => (
-            <AlbumCard title={a.title} subtitle={a.artistName} artwork={a.coverUrl} href={`/artist/${a.artistId}`} />
-          ))}
-        </div>
-      ) : (
-        !apiUnreachable && <p class="empty-state">No {knownGenre.label} albums found right now.</p>
-      )
-    }
-  </section>
+  {tracks.length > 0 && (
+    <section class="section">
+      <SectionHeader title="Albums" />
+      {
+        albums.length > 0 ? (
+          <div class="grid-cards">
+            {albums.map((a) => (
+              <AlbumCard title={a.title} subtitle={a.artistName} artwork={a.coverUrl} href={`/album/${a.id}`} />
+            ))}
+          </div>
+        ) : (
+          !apiUnreachable && <p class="empty-state">No {knownGenre.label} albums found right now.</p>
+        )
+      }
+    </section>
+  )}
 </Layout>
 
 <style>

@@ -114,6 +114,30 @@ catalog.get('/charts/new-releases', async (c) => {
 });
 
 // GET /catalog/genres/:slug
+catalog.get('/genres/:slug/tracks', async (c) => {
+  if (!withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000)) {
+    return c.json(fail('too many searches, slow down a moment'), 429);
+  }
+
+  const parsedGenre = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
+  const parsedQuery = artistTracksQuerySchema.safeParse({
+    offset: c.req.query('offset') ?? '0',
+  });
+  if (!parsedGenre.success) return c.json(fail('invalid genre'), 400);
+  if (!parsedQuery.success) {
+    return c.json(fail(parsedQuery.error.issues[0]?.message ?? 'invalid offset'), 400);
+  }
+
+  const genre = findGenre(parsedGenre.data.slug);
+  if (!genre) return c.json(fail('unknown genre'), 404);
+  const { offset } = parsedQuery.data;
+  const page = await cached(`genre-tracks:${genre.slug}:${offset}`, CACHE_TTL_MS.charts, () =>
+    itunes.searchTracksByTermsPage(genre.terms, offset, 10),
+  );
+  setCacheHeader(c, CACHE_TTL_MS.charts);
+  return c.json(ok(page));
+});
+
 catalog.get('/genres/:slug', async (c) => {
   const parsed = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
   if (!parsed.success) return c.json(fail('invalid genre'), 400);
@@ -122,11 +146,11 @@ catalog.get('/genres/:slug', async (c) => {
   if (!genre) return c.json(fail('unknown genre'), 404);
 
   const result = await cached(`genre:${genre.slug}`, CACHE_TTL_MS.charts, async () => {
-    const [tracks, albums] = await Promise.all([
-      itunes.searchTracks(genre.term, 16),
-      itunes.searchAlbums(genre.term, 8),
+    const [page, albums] = await Promise.all([
+      itunes.searchTracksByTermsPage(genre.terms, 0, 10),
+      itunes.searchAlbums(genre.terms[0], 8),
     ]);
-    return { genre: { slug: genre.slug, label: genre.label }, tracks, albums };
+    return { genre: { slug: genre.slug, label: genre.label }, ...page, albums };
   });
 
   setCacheHeader(c, CACHE_TTL_MS.charts);

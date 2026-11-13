@@ -180,10 +180,33 @@ export async function searchTracksPage(
   offset: number,
   pageSize = 10,
 ): Promise<{ tracks: Track[]; hasMore: boolean }> {
+  return searchTracksByTermsPage([term], offset, pageSize);
+}
+
+export async function searchTracksByTermsPage(
+  terms: string[],
+  offset: number,
+  pageSize = 10,
+): Promise<{ tracks: Track[]; hasMore: boolean }> {
   const limit = Math.min(offset + pageSize + 1, 200);
-  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`;
-  const data = await safeFetchJSON<{ results: RawTrack[] }>(url);
-  const allTracks = (data?.results ?? []).filter((r) => r.wrapperType === 'track').map(toTrack);
+  const allTracks: Track[] = [];
+  const seen = new Set<string>();
+
+  for (const term of terms) {
+    if (allTracks.length >= limit) break;
+    const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`;
+    const data = await safeFetchJSON<{ results: RawTrack[] }>(url);
+    for (const rawTrack of data?.results ?? []) {
+      if (rawTrack.wrapperType !== 'track') continue;
+      const track = toTrack(rawTrack);
+      if (!seen.has(track.id)) {
+        seen.add(track.id);
+        allTracks.push(track);
+        if (allTracks.length >= limit) break;
+      }
+    }
+  }
+
   return {
     tracks: allTracks.slice(offset, offset + pageSize),
     hasMore: offset + pageSize < 200 && allTracks.length > offset + pageSize,
@@ -231,7 +254,8 @@ export async function lookupArtistTopTracks(
 }
 
 export async function fetchTopSongs(country = 'us', limit = 10): Promise<Track[]> {
-  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/${limit}/songs.json`;
+  const candidateLimit = Math.min(limit * 2, 50);
+  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/${candidateLimit}/songs.json`;
   const data = await safeFetchJSON<ChartFeedResponse<RawChartSong>>(url);
   const baseTracks = (data?.feed.results ?? []).map(chartSongToTrack);
 
@@ -245,13 +269,13 @@ export async function fetchTopSongs(country = 'us', limit = 10): Promise<Track[]
       const searchData = await safeFetchJSON<{ results: RawTrack[] }>(searchUrl);
       const results = (searchData?.results ?? []).filter((r) => r.wrapperType === 'track');
 
-      // Try to find an exact match by name + artist to avoid misattribution.
-      const match =
-        results.find(
-          (r) =>
-            r.trackName.toLowerCase() === track.title.toLowerCase() &&
-            r.artistName.toLowerCase() === track.artistName.toLowerCase(),
-        ) ?? results[0];
+      const normalize = (value: string) =>
+        value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const title = normalize(track.title);
+      const artist = normalize(track.artistName);
+      const match = results.find(
+        (r) => normalize(r.trackName) === title && normalize(r.artistName) === artist,
+      );
 
       if (match) {
         return {
@@ -267,7 +291,10 @@ export async function fetchTopSongs(country = 'us', limit = 10): Promise<Track[]
     }),
   );
 
-  return hydrated.map((r, i) => (r.status === 'fulfilled' ? r.value : baseTracks[i]));
+  return hydrated
+    .map((r, i) => (r.status === 'fulfilled' ? r.value : baseTracks[i]))
+    .filter((track) => Boolean(track.previewUrl) && Boolean(track.durationMs))
+    .slice(0, limit);
 }
 
 export async function fetchTopAlbums(country = 'us', limit = 10): Promise<Album[]> {

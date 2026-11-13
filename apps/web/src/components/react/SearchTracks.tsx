@@ -8,11 +8,16 @@ type Props = {
   initialTracks: Track[];
   hasMore: boolean;
   heading?: string;
-} & ({ query: string; artistId?: never } | { artistId: string; query?: never });
+} & (
+  | { query: string; artistId?: never; genreSlug?: never }
+  | { artistId: string; query?: never; genreSlug?: never }
+  | { genreSlug: string; query?: never; artistId?: never }
+);
 
 export default function SearchTracks({
   query,
   artistId,
+  genreSlug,
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
@@ -27,9 +32,11 @@ export default function SearchTracks({
     setLoading(true);
     setError(null);
     try {
-      const page = artistId
-        ? await api.artistTracks(artistId, offset)
-        : await api.searchTracks(query ?? '', offset);
+      const page = genreSlug
+        ? await api.genreTracks(genreSlug, offset)
+        : artistId
+          ? await api.artistTracks(artistId, offset)
+          : await api.searchTracks(query ?? '', offset);
       setTracks((current) => [...current, ...page.tracks]);
       setOffset((current) => current + page.tracks.length);
       setHasMore(page.hasMore && page.tracks.length > 0);
@@ -186,8 +193,9 @@ export default function SearchTracks({
         .track-row__heart-filled { display: none; color: #ef4a6b; }
         .track-row__favorite[aria-pressed='true'] .track-row__heart-outline { display: none; }
         .track-row__favorite[aria-pressed='true'] .track-row__heart-filled { display: block; }
-        .track-row__play { color: var(--ash); }
-        .track-row__play--disabled { color: var(--ash-dim); cursor: default; }
+        .track-row__play { color: var(--ink); background: var(--amber); }
+        .track-row__play:hover { color: var(--ink); background: var(--violet); }
+        .track-row__play--disabled { color: var(--ash-dim); background: transparent; cursor: default; }
         .search-tracks__more {
           display: block; margin: 20px auto 0; padding: 10px 20px; border: 1px solid var(--line);
           border-radius: 999px; background: var(--ink-soft); color: var(--paper); font-weight: 600;
