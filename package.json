@@ -8,7 +8,8 @@
     "dev:api": "pnpm --filter @music/api dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "node --test tests/smoke.test.mjs"
+    "test": "node --test tests/smoke.test.mjs",
+    "test:integration": "pnpm --filter @music/api test:integration"
   },
   "devDependencies": {
     "turbo": "^2.3.3",

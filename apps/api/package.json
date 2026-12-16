@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.json --noEmit",
     "start": "tsx src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:integration": "node --import tsx --test tests/integration.test.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:studio": "drizzle-kit studio"
