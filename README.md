@@ -210,11 +210,14 @@ PostgreSQL server instead, add its connection string:
 DATABASE_URL=postgresql://user:password@host:5432/database
 ```
 
-Apply the database migrations before starting the API:
+Apply the checked-in database migrations before starting the API.
 
 ```bash
 pnpm --filter @music/api db:migrate
 ```
+
+When changing the schema, run `pnpm --filter @music/api db:generate` and commit
+the generated SQL and metadata under `apps/api/drizzle/` with the schema change.
 
 Create `apps/web/.env` (or copy `apps/web/.env.example`) and set the API URL:
 
@@ -323,20 +326,24 @@ These routes require an authenticated session unless noted by the client:
 
 ## 🧪 Validation
 
-The repository provides workspace typechecking, production builds, and a small
-HTTP smoke test for the deployed demo:
+Run the local checks with the following commands.
 
 ```bash
 pnpm typecheck
 pnpm build
-pnpm test
+pnpm test:integration
 ```
 
-`pnpm typecheck` runs TypeScript checks for the API and Astro diagnostics for
-the web app. `pnpm build` builds the API and web app through Turborepo.
-`pnpm test` checks that the web demo responds successfully and that the API
-health endpoint returns the expected service payload. Override the defaults
-with `WEB_URL` and `API_URL` when testing another deployment.
+`pnpm test:integration` runs the migration command twice on a temporary PGlite
+database. It then exercises account, library, and catalog routes with fixture
+data.
+
+The [CI workflow](.github/workflows/ci.yml) runs these checks on pull requests
+and pushes to `main`. It also applies the migrations twice to a disposable
+PostgreSQL database.
+
+Use `pnpm test` to smoke-test the deployed web homepage and API health endpoint.
+Set `WEB_URL` and `API_URL` to test a different deployment.
 
 ---
 
@@ -347,10 +354,13 @@ web services: `music-api` and `music-web`. A PostgreSQL database must also be
 configured for production accounts and user data.
 
 1. Create a PostgreSQL database with a provider such as Supabase or Neon.
-2. Apply the migrations against the production database:
+2. Apply the checked-in migrations using the target database URL and API
+   JWT secret. Run this from a clean checkout so a local `apps/api/.env` cannot
+   override the deployment settings.
 
    ```bash
-   DATABASE_URL="postgresql://..." pnpm --filter @music/api db:migrate
+   DATABASE_URL="postgresql://..." JWT_SECRET="..." \
+     pnpm --filter @music/api db:migrate
    ```
 
 3. Deploy the repository through **New → Blueprint** in Render.

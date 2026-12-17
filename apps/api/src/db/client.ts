@@ -21,7 +21,7 @@ import * as schema from './schema.js';
 import { env } from '../lib/env.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PGLITE_DATA_DIR = path.join(__dirname, '..', '..', 'data', 'pglite');
+const pgliteDataDir = process.env.PGLITE_DATA_DIR || path.join(__dirname, '..', '..', 'data', 'pglite');
 
 const databaseUrl = env.databaseUrl;
 
@@ -29,15 +29,15 @@ if (!databaseUrl) {
   // PGlite's own directory creation is non-recursive and throws ENOENT if
   // even the parent (apps/api/data/) doesn't exist yet — this repo has no
   // data/ folder until the first run.
-  mkdirSync(PGLITE_DATA_DIR, { recursive: true });
+  mkdirSync(pgliteDataDir, { recursive: true });
 }
 
 // eslint-disable-next-line no-console
-console.log(databaseUrl ? '@music/api: using Postgres via DATABASE_URL' : `@music/api: using embedded PGlite at ${PGLITE_DATA_DIR}`);
+console.log(databaseUrl ? '@music/api: using Postgres via DATABASE_URL' : `@music/api: using embedded PGlite at ${pgliteDataDir}`);
 
 export const db = databaseUrl
   ? drizzlePg(new Pool({ connectionString: databaseUrl }), { schema })
-  : drizzlePglite(new PGlite(PGLITE_DATA_DIR), { schema });
+  : drizzlePglite(new PGlite(pgliteDataDir), { schema });
 
 // Both drivers expose this same shape, so route code and lib/auth.ts never
 // need to know which one is live underneath.
