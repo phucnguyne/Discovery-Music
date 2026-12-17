@@ -17,6 +17,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestIdRef = useRef(0);
@@ -46,7 +47,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
       } catch {
         if (requestId !== requestIdRef.current) return;
         setResults([]);
-        setError('Search suggestions could not be loaded. Try the full search page.');
+        setError('Search suggestions could not be loaded.');
       } finally {
         if (requestId === requestIdRef.current) setLoading(false);
       }
@@ -54,7 +55,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [term]);
+  }, [term, retry]);
 
   useEffect(() => {
     function onClickOutside(e: MouseEvent) {
@@ -128,7 +129,12 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
                 ? 'No suggestions found. Press Enter to view all results.'
                 : '')}
       </span>
-      {error && <p className="searchbar__error" role="alert">{error}</p>}
+      {error && (
+        <div className="searchbar__error">
+          <p role="alert">{error}</p>
+          <button type="button" onClick={() => setRetry((attempt) => attempt + 1)}>Try again</button>
+        </div>
+      )}
 
       {open && results.length > 0 && (
         <ul className="searchbar__results" id="search-suggestions">
@@ -176,10 +182,13 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
         .searchbar input:focus { border-color: var(--amber-dim); }
         .searchbar__error {
           position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 51;
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
           margin: 0; padding: 10px 12px; border: 1px solid var(--danger);
           border-radius: var(--radius-s); background: var(--ink-soft); color: var(--danger);
           font-size: 0.78rem;
         }
+        .searchbar__error p { margin: 0; }
+        .searchbar__error button { text-decoration: underline; }
         .searchbar__spinner {
           position: absolute; right: 14px; top: 50%; width: 13px; height: 13px;
           margin-top: -6.5px; border-radius: 50%;

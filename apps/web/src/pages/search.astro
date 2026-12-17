@@ -10,13 +10,14 @@ export const prerender = false;
 
 const q = Astro.url.searchParams.get('q')?.trim() ?? '';
 let results: Awaited<ReturnType<typeof api.search>> = { tracks: [], albums: [], artists: [] };
-let apiUnreachable = false;
+let searchFailed = false;
 
 if (q) {
   try {
     results = await api.search(q);
   } catch {
-    apiUnreachable = true;
+    searchFailed = true;
+    Astro.response.headers.set('Cache-Control', 'no-store');
   }
 }
 ---
@@ -30,8 +31,11 @@ if (q) {
   {!q && <p class="empty-state" role="status">Type a song, artist, or album into the search box above to get started.</p>}
 
   {
-    apiUnreachable && (
-      <p class="empty-state" role="alert">We couldn’t load search results. Please try again shortly.</p>
+    searchFailed && (
+      <div class="empty-state search-error">
+        <p role="alert">We couldn’t load search results.</p>
+        <a class="pill" href={Astro.url.pathname + Astro.url.search} data-astro-history="replace">Try again</a>
+      </div>
     )
   }
 
@@ -83,7 +87,7 @@ if (q) {
 
   {
     q &&
-      !apiUnreachable &&
+      !searchFailed &&
       results.tracks.length === 0 &&
       results.albums.length === 0 &&
       results.artists.length === 0 && (
@@ -93,6 +97,18 @@ if (q) {
 </Layout>
 
 <style>
+  .search-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .search-error p {
+    margin: 0;
+  }
+
   .artist-chip {
     display: flex;
     flex-direction: column;
