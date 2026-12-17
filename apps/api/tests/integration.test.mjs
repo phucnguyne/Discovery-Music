@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+
+const originalDirectory = process.cwd();
+const migrationScript = fileURLToPath(new URL('../src/db/migrate.ts', import.meta.url));
+const tsx = import.meta.resolve('tsx');
+const track = {
+  trackId: '101',
+  title: 'Test Track',
+  artistId: '7',
+  artistName: 'Test Artist',
+  genre: 'Rock',
+};
+
+let tempDirectory;
+let client;
+let app;
+
+before(async () => {
+  tempDirectory = await mkdtemp(path.join(tmpdir(), 'music-api-test-'));
+  // Load the API from a temporary cwd so dotenv never reads the workspace's .env.
+  process.chdir(tempDirectory);
+  delete process.env.DATABASE_URL;
+  process.env.PGLITE_DATA_DIR = path.join(tempDirectory, 'pglite');
+  process.env.JWT_SECRET = 'integration-test-only';
+  process.env.NODE_ENV = 'test';
+
+  const migrate = () => execFileSync(process.execPath, ['--import', tsx, migrationScript], {
+    stdio: 'inherit',
+    timeout: 30_000,
+  });
+  migrate();
+  migrate();
+
+  const { db } = await import('../src/db/client.ts');
+  client = db.$client;
+  const { auth } = await import('../src/routes/auth.ts');
+  const { me } = await import('../src/routes/me.ts');
+  const { catalog } = await import('../src/routes/catalog.ts');
+  app = new Hono().route('/auth', auth).route('/me', me).route('/catalog', catalog);
+});
+
+after(async () => {
+  try {
+    await client?.close();
+  } finally {
+    process.chdir(originalDirectory);
+    if (tempDirectory) await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+async function request(method, route, status, { body, cookie } = {}) {
+  const headers = new Headers();
+  if (cookie) headers.set('Cookie', cookie);
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  const response = await app.request(route, { method, headers, body: JSON.stringify(body) });
+  const payload = await response.json();
+  assert.equal(response.status, status, `${method} ${route}: ${JSON.stringify(payload)}`);
+  assert.equal(payload.ok, status < 400);
+  return { data: payload.data, cookies: response.headers.getSetCookie() };
+}
+
+async function signIn(email) {
+  const credentials = { email, password: 'integration-password-123' };
+  await request('POST', '/auth/signup', 201, { body: { ...credentials, displayName: 'Test Listener' } });
+  const { cookies } = await request('POST', '/auth/login', 200, { body: credentials });
+  return cookies.map((value) => value.split(';', 1)[0]).join('; ');
+}
+
+test('creates an account, signs in, and updates its profile', async () => {
+  const email = 'profile@example.test';
+  await request('GET', '/auth/me', 401);
+
+  const cookie = await signIn(email);
+  const profile = await request('GET', '/auth/me', 200, { cookie });
+  assert.equal(profile.data.email, email);
+  assert.equal(profile.data.displayName, 'Test Listener');
+
+  await request('PATCH', '/me', 200, { cookie, body: { displayName: 'Updated Listener' } });
+  const updated = await request('GET', '/auth/me', 200, { cookie });
+  assert.equal(updated.data.displayName, 'Updated Listener');
+});
+
+test('persists favorites, followed artists, listening history, and playlist tracks for the account', async () => {
+  const cookie = await signIn('library@example.test');
+  await request('GET', '/me/favorites', 401);
+  await request('POST', '/me/favorites', 201, { cookie, body: track });
+  const favorites = await request('GET', '/me/favorites', 200, { cookie });
+  assert.deepEqual(favorites.data.map(({ id }) => id), [track.trackId]);
+
+  await request('POST', '/me/following', 201, {
+    cookie,
+    body: { artistId: track.artistId, name: track.artistName },
+  });
+  const following = await request('GET', '/me/following', 200, { cookie });
+  assert.deepEqual(following.data.map(({ id }) => id), [track.artistId]);
+
+  await request('POST', '/me/listening-events', 201, { cookie, body: track });
+  const history = await request('GET', '/me/recently-played', 200, { cookie });
+  assert.deepEqual(history.data.map(({ id }) => id), [track.trackId]);
+
+  const playlist = await request('POST', '/me/playlists', 201, { cookie, body: { name: 'Road Trip' } });
+  const playlistRoute = `/me/playlists/${playlist.data.id}`;
+  await request('POST', `${playlistRoute}/tracks`, 201, { cookie, body: track });
+  const detail = await request('GET', playlistRoute, 200, { cookie });
+  assert.equal(detail.data.playlist.name, 'Road Trip');
+  assert.deepEqual(detail.data.tracks.map(({ id }) => id), [track.trackId]);
+
+  await request('DELETE', `${playlistRoute}/tracks/${track.trackId}`, 200, { cookie });
+  const updated = await request('GET', playlistRoute, 200, { cookie });
+  assert.equal(updated.data.playlist.trackCount, 0);
+});
+
+test('returns preview metadata and serves successive genre pages', async (t) => {
+  const previewUrl = 'https://example.test/preview.m4a';
+  const tracks = Array.from({ length: 20 }, (_, index) => ({
+    wrapperType: 'track',
+    trackId: index + 1,
+    trackName: `Rock Track ${index + 1}`,
+    artistId: 7,
+    artistName: 'Test Artist',
+    previewUrl,
+  }));
+
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://itunes.apple.com');
+    const limit = Number(url.searchParams.get('limit'));
+    const results = url.searchParams.get('entity') === 'song' ? tracks.slice(0, limit) : [];
+    return Response.json({ results });
+  });
+
+  const first = await request('GET', '/catalog/genres/rock', 200);
+  assert.deepEqual(first.data.tracks.map(({ id }) => id), tracks.slice(0, 10).map(({ trackId }) => String(trackId)));
+  assert.equal(first.data.tracks[0].previewUrl, previewUrl);
+  assert.equal(first.data.hasMore, true);
+
+  const next = await request('GET', '/catalog/genres/rock/tracks?offset=10', 200);
+  assert.deepEqual(next.data.tracks.map(({ id }) => id), tracks.slice(10).map(({ trackId }) => String(trackId)));
+  assert.equal(next.data.hasMore, false);
+});
