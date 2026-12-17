@@ -180,43 +180,47 @@ export async function searchTracks(term: string, limit = 12): Promise<Track[] | 
   return results?.filter((r) => r.wrapperType === 'track').map(toTrack) ?? null;
 }
 
+const MAX_SEARCH_TRACKS = 200;
+
+function interleaveTrackResults(results: Track[][], limit: number): Track[] {
+  const uniqueTracks = new Map<string, Track>();
+  const maxRank = Math.max(...results.map((tracks) => tracks.length));
+
+  // Keep the order within each keyword's results and take the first occurrence of each track.
+  for (let rank = 0; rank < maxRank; rank += 1) {
+    for (const tracks of results) {
+      const track = tracks[rank];
+      if (!track || uniqueTracks.has(track.id)) continue;
+      uniqueTracks.set(track.id, track);
+      if (uniqueTracks.size === limit) return [...uniqueTracks.values()];
+    }
+  }
+
+  return [...uniqueTracks.values()];
+}
+
 export async function searchTracksPage(
   term: string,
   offset: number,
   pageSize = 10,
 ): Promise<{ tracks: Track[]; hasMore: boolean } | null> {
-  return searchTracksByTermsPage([term], offset, pageSize);
+  const end = offset + pageSize;
+  const limit = Math.min(end + 1, MAX_SEARCH_TRACKS);
+  const results = await searchTracks(term, limit);
+  if (results === null) return null;
+
+  const tracks = interleaveTrackResults([results], limit);
+  return {
+    tracks: tracks.slice(offset, end),
+    hasMore: tracks.length > end,
+  };
 }
 
-export async function searchTracksByTermsPage(
-  terms: string[],
-  offset: number,
-  pageSize = 10,
-): Promise<{ tracks: Track[]; hasMore: boolean } | null> {
-  const limit = Math.min(offset + pageSize + 1, 200);
-  const allTracks: Track[] = [];
-  const seen = new Set<string>();
-  let receivedResults = false;
-
-  for (const term of terms) {
-    if (allTracks.length >= limit) break;
-    const tracks = await searchTracks(term, limit);
-    if (tracks === null) continue;
-    receivedResults = true;
-    for (const track of tracks) {
-      if (!seen.has(track.id)) {
-        seen.add(track.id);
-        allTracks.push(track);
-        if (allTracks.length >= limit) break;
-      }
-    }
-  }
-
-  if (!receivedResults) return null;
-  return {
-    tracks: allTracks.slice(offset, offset + pageSize),
-    hasMore: offset + pageSize < 200 && allTracks.length > offset + pageSize,
-  };
+export async function searchTracksByTerms(terms: string[]): Promise<Track[] | null> {
+  // Use a fixed upstream limit so changing pages never changes the mix of ranked results.
+  const results = await Promise.all(terms.map((term) => searchTracks(term, MAX_SEARCH_TRACKS)));
+  const available = results.filter((tracks) => tracks !== null);
+  return available.length > 0 ? interleaveTrackResults(available, MAX_SEARCH_TRACKS) : null;
 }
 
 export async function searchAlbums(term: string, limit = 12): Promise<Album[] | null> {

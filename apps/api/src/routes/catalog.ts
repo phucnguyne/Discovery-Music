@@ -1,6 +1,6 @@
 // apps/api/src/routes/catalog.ts
 import { Hono, type Context } from 'hono';
-import type { ApiResult, ArtistProfile, SearchResults } from '@music/types';
+import type { ApiResult, ArtistProfile, SearchResults, Track } from '@music/types';
 import {
   searchQuerySchema,
   searchTracksQuerySchema,
@@ -38,7 +38,18 @@ function searchUnavailable(c: Context) {
   return c.json(fail('Music search is temporarily unavailable. Please try again.'), 503);
 }
 
-const emptyTrackPage = { tracks: [], hasMore: false };
+const genreTrackRequests = new Map<string, Promise<Track[] | null>>();
+
+async function loadGenreTrackPage({ slug, terms }: { slug: string; terms: string[] }, offset: number) {
+  const request = genreTrackRequests.get(slug) ??
+    cached(`genre-tracks:${slug}`, CACHE_TTL_MS.charts, () => itunes.searchTracksByTerms(terms))
+      .finally(() => genreTrackRequests.delete(slug));
+  genreTrackRequests.set(slug, request);
+
+  const tracks = (await request) ?? [];
+  const end = offset + 10;
+  return { tracks: tracks.slice(offset, end), hasMore: tracks.length > end };
+}
 
 /** Mirrors the in-process cache's TTL as an HTTP Cache-Control header, so
  * a repeat request within that window can be served by the browser (or
@@ -140,11 +151,9 @@ catalog.get('/genres/:slug/tracks', async (c) => {
   const genre = findGenre(parsedGenre.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
   const { offset } = parsedQuery.data;
-  const page = await cached(`genre-tracks:${genre.slug}:${offset}`, CACHE_TTL_MS.charts, () =>
-    itunes.searchTracksByTermsPage(genre.terms, offset, 10),
-  );
+  const page = await loadGenreTrackPage(genre, offset);
   setCacheHeader(c, CACHE_TTL_MS.charts);
-  return c.json(ok(page ?? emptyTrackPage));
+  return c.json(ok(page));
 });
 
 catalog.get('/genres/:slug', async (c) => {
@@ -154,16 +163,13 @@ catalog.get('/genres/:slug', async (c) => {
   const genre = findGenre(parsed.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
 
-  const result = await cached(`genre:${genre.slug}`, CACHE_TTL_MS.charts, async () => {
-    const [page, albums] = await Promise.all([
-      itunes.searchTracksByTermsPage(genre.terms, 0, 10),
-      itunes.searchAlbums(genre.terms[0], 8),
-    ]);
-    return { genre: { slug: genre.slug, label: genre.label }, ...(page ?? emptyTrackPage), albums: albums ?? [] };
-  });
+  const [page, albums] = await Promise.all([
+    loadGenreTrackPage(genre, 0),
+    cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8)),
+  ]);
 
   setCacheHeader(c, CACHE_TTL_MS.charts);
-  return c.json(ok(result));
+  return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [] }));
 });
 
 // GET /catalog/artists/resolve?name=...
