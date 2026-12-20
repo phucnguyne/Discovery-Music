@@ -65,7 +65,7 @@ try {
     )
   }
 
-  {tracks.length > 0 && (
+  {(tracks.length > 0 || albums.length > 0) && (
     <section class="section">
       <SectionHeader title="Albums" />
       {

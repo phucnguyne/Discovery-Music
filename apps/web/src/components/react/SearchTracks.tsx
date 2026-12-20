@@ -156,7 +156,7 @@ export default function SearchTracks({
       </p>
       {hasMore && (
         <button className="search-tracks__more" type="button" onClick={loadMore} disabled={loading}>
-          {loading ? 'Loading…' : `Load 10 more ${artistId ? 'tracks' : 'songs'}`}
+          {loading ? 'Loading…' : error ? 'Try again' : `Load 10 more ${artistId ? 'tracks' : 'songs'}`}
         </button>
       )}
 

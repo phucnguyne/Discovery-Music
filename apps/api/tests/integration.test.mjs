@@ -63,7 +63,7 @@ async function request(method, route, status, { body, cookie } = {}) {
   const payload = await response.json();
   assert.equal(response.status, status, `${method} ${route}: ${JSON.stringify(payload)}`);
   assert.equal(payload.ok, status < 400);
-  return { data: payload.data, cookies: response.headers.getSetCookie() };
+  return { data: payload.data, cookies: response.headers.getSetCookie(), headers: response.headers };
 }
 
 async function signIn(email) {
@@ -117,31 +117,124 @@ test('persists favorites, followed artists, listening history, and playlist trac
   assert.equal(updated.data.playlist.trackCount, 0);
 });
 
-test('returns preview metadata and serves successive genre pages', async (t) => {
+test('interleaves genre keywords and keeps each track once across pages', async (t) => {
   const previewUrl = 'https://example.test/preview.m4a';
-  const tracks = Array.from({ length: 20 }, (_, index) => ({
-    wrapperType: 'track',
-    trackId: index + 1,
-    trackName: `Rock Track ${index + 1}`,
-    artistId: 7,
-    artistName: 'Test Artist',
-    previewUrl,
-  }));
+  const trackIdsByTerm = new Map([
+    ['rock music', Array.from({ length: 14 }, (_, index) => index + 1)],
+    ['rock hits', [1, 101, 2, 102, 3, 103, 4, 104, 5, 105, 6, 106]],
+  ]);
+  const requestedTerms = [];
 
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(input);
     assert.equal(url.origin, 'https://itunes.apple.com');
+    if (url.searchParams.get('entity') !== 'song') return Response.json({ results: [] });
+
+    const term = url.searchParams.get('term');
+    requestedTerms.push(term);
     const limit = Number(url.searchParams.get('limit'));
-    const results = url.searchParams.get('entity') === 'song' ? tracks.slice(0, limit) : [];
+    const results = trackIdsByTerm.get(term).slice(0, limit).map((trackId) => ({
+      wrapperType: 'track',
+      trackId,
+      trackName: `Rock Track ${trackId}`,
+      artistId: 7,
+      artistName: 'Test Artist',
+      previewUrl,
+    }));
     return Response.json({ results });
   });
 
-  const first = await request('GET', '/catalog/genres/rock', 200);
-  assert.deepEqual(first.data.tracks.map(({ id }) => id), tracks.slice(0, 10).map(({ trackId }) => String(trackId)));
+  const [first, next] = await Promise.all([
+    request('GET', '/catalog/genres/rock', 200),
+    request('GET', '/catalog/genres/rock/tracks?offset=10', 200),
+  ]);
+  const firstIds = first.data.tracks.map(({ id }) => id);
+  const nextIds = next.data.tracks.map(({ id }) => id);
+  assert.deepEqual(firstIds, [1, 2, 101, 3, 4, 102, 5, 6, 103, 7].map(String));
+  assert.deepEqual(nextIds, [8, 104, 9, 10, 105, 11, 12, 106, 13, 14].map(String));
+  assert.equal(new Set([...firstIds, ...nextIds]).size, 20);
   assert.equal(first.data.tracks[0].previewUrl, previewUrl);
   assert.equal(first.data.hasMore, true);
-
-  const next = await request('GET', '/catalog/genres/rock/tracks?offset=10', 200);
-  assert.deepEqual(next.data.tracks.map(({ id }) => id), tracks.slice(10).map(({ trackId }) => String(trackId)));
   assert.equal(next.data.hasMore, false);
+
+  const cachedPage = await request('GET', '/catalog/genres/rock/tracks?offset=0', 200);
+  assert.deepEqual(cachedPage.data.tracks.map(({ id }) => id), firstIds);
+  assert.deepEqual(requestedTerms, ['rock music', 'rock hits']);
+});
+
+test('returns genre albums when there are no songs', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const entity = new URL(input).searchParams.get('entity');
+    const results = entity === 'album' ? [{
+      wrapperType: 'collection',
+      collectionId: 401,
+      collectionName: 'Jazz Album',
+      artistId: 7,
+      artistName: 'Test Artist',
+    }] : [];
+    return Response.json({ results });
+  });
+
+  const genre = await request('GET', '/catalog/genres/jazz', 200);
+  assert.deepEqual(genre.data.tracks, []);
+  assert.equal(genre.data.hasMore, false);
+  assert.deepEqual(genre.data.albums.map(({ id, title }) => ({ id, title })), [{ id: '401', title: 'Jazz Album' }]);
+});
+
+test('reports an upstream 503 for search and track pages, then serves a retry', async (t) => {
+  let available = false;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    const entity = url.searchParams.get('entity');
+    if (!available && (entity === 'album' || url.searchParams.get('term') === 'unavailable-page')) {
+      return new Response(null, { status: 503 });
+    }
+    const results = entity === 'song' ? [{
+      wrapperType: 'track',
+      trackId: 101,
+      trackName: track.title,
+      artistId: 7,
+      artistName: track.artistName,
+    }] : [];
+    return Response.json({ results });
+  });
+
+  const search = '/catalog/search?q=unavailable-albums';
+  const tracks = '/catalog/search/tracks?q=unavailable-page';
+  for (const route of [search, tracks]) {
+    const response = await request('GET', route, 503);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  }
+
+  available = true;
+  const retriedSearch = await request('GET', search, 200);
+  const retriedTracks = await request('GET', tracks, 200);
+  assert.deepEqual(retriedSearch.data.tracks.map(({ id }) => id), [track.trackId]);
+  assert.deepEqual(retriedTracks.data.tracks.map(({ id }) => id), [track.trackId]);
+});
+
+test('reports an upstream timeout for search and track pages', { timeout: 10_000 }, async (t) => {
+  t.mock.method(globalThis, 'fetch', (_input, { signal }) =>
+    new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }),
+  );
+
+  const responses = await Promise.all([
+    request('GET', '/catalog/search?q=timed-out-search', 503),
+    request('GET', '/catalog/search/tracks?q=timed-out-search&offset=10', 503),
+  ]);
+  for (const response of responses) {
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  }
+});
+
+test('returns successful empty results when Apple finds no matches', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [] }));
+
+  const search = await request('GET', '/catalog/search?q=genuinely-empty', 200);
+  assert.deepEqual(search.data, { tracks: [], albums: [], artists: [] });
+
+  const tracks = await request('GET', '/catalog/search/tracks?q=genuinely-empty&offset=10', 200);
+  assert.deepEqual(tracks.data, { tracks: [], hasMore: false });
 });

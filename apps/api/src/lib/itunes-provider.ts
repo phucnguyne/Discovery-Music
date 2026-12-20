@@ -169,60 +169,68 @@ function chartAlbumToAlbum(a: RawChartAlbum): Album {
   };
 }
 
-export async function searchTracks(term: string, limit = 12): Promise<Track[]> {
-  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`;
-  const data = await safeFetchJSON<{ results: RawTrack[] }>(url);
-  return (data?.results ?? []).filter((r) => r.wrapperType === 'track').map(toTrack);
+async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArtist', limit: number): Promise<T[] | null> {
+  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=${entity}&limit=${limit}`;
+  const data = await safeFetchJSON<{ results: T[] }>(url);
+  return Array.isArray(data?.results) ? data.results : null;
+}
+
+export async function searchTracks(term: string, limit = 12): Promise<Track[] | null> {
+  const results = await searchMusic<RawTrack>(term, 'song', limit);
+  return results?.filter((r) => r.wrapperType === 'track').map(toTrack) ?? null;
+}
+
+const MAX_SEARCH_TRACKS = 200;
+
+function interleaveTrackResults(results: Track[][], limit: number): Track[] {
+  const uniqueTracks = new Map<string, Track>();
+  const maxRank = Math.max(...results.map((tracks) => tracks.length));
+
+  // Keep the order within each keyword's results and take the first occurrence of each track.
+  for (let rank = 0; rank < maxRank; rank += 1) {
+    for (const tracks of results) {
+      const track = tracks[rank];
+      if (!track || uniqueTracks.has(track.id)) continue;
+      uniqueTracks.set(track.id, track);
+      if (uniqueTracks.size === limit) return [...uniqueTracks.values()];
+    }
+  }
+
+  return [...uniqueTracks.values()];
 }
 
 export async function searchTracksPage(
   term: string,
   offset: number,
   pageSize = 10,
-): Promise<{ tracks: Track[]; hasMore: boolean }> {
-  return searchTracksByTermsPage([term], offset, pageSize);
-}
+): Promise<{ tracks: Track[]; hasMore: boolean } | null> {
+  const end = offset + pageSize;
+  const limit = Math.min(end + 1, MAX_SEARCH_TRACKS);
+  const results = await searchTracks(term, limit);
+  if (results === null) return null;
 
-export async function searchTracksByTermsPage(
-  terms: string[],
-  offset: number,
-  pageSize = 10,
-): Promise<{ tracks: Track[]; hasMore: boolean }> {
-  const limit = Math.min(offset + pageSize + 1, 200);
-  const allTracks: Track[] = [];
-  const seen = new Set<string>();
-
-  for (const term of terms) {
-    if (allTracks.length >= limit) break;
-    const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=song&limit=${limit}`;
-    const data = await safeFetchJSON<{ results: RawTrack[] }>(url);
-    for (const rawTrack of data?.results ?? []) {
-      if (rawTrack.wrapperType !== 'track') continue;
-      const track = toTrack(rawTrack);
-      if (!seen.has(track.id)) {
-        seen.add(track.id);
-        allTracks.push(track);
-        if (allTracks.length >= limit) break;
-      }
-    }
-  }
-
+  const tracks = interleaveTrackResults([results], limit);
   return {
-    tracks: allTracks.slice(offset, offset + pageSize),
-    hasMore: offset + pageSize < 200 && allTracks.length > offset + pageSize,
+    tracks: tracks.slice(offset, end),
+    hasMore: tracks.length > end,
   };
 }
 
-export async function searchAlbums(term: string, limit = 12): Promise<Album[]> {
-  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=album&limit=${limit}`;
-  const data = await safeFetchJSON<{ results: RawAlbum[] }>(url);
-  return (data?.results ?? []).filter((r) => r.wrapperType === 'collection').map(toAlbum);
+export async function searchTracksByTerms(terms: string[]): Promise<Track[] | null> {
+  // Use a fixed upstream limit so changing pages never changes the mix of ranked results.
+  const results = await Promise.all(terms.map((term) => searchTracks(term, MAX_SEARCH_TRACKS)));
+  const available = results.filter((tracks) => tracks !== null);
+  return available.length > 0 ? interleaveTrackResults(available, MAX_SEARCH_TRACKS) : null;
 }
 
-export async function searchArtists(term: string, limit = 8): Promise<Artist[]> {
-  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=musicArtist&limit=${limit}`;
-  const data = await safeFetchJSON<{ results: RawArtist[] }>(url);
-  return (data?.results ?? []).filter((r) => r.wrapperType === 'artist').map(toArtist);
+export async function searchAlbums(term: string, limit = 12): Promise<Album[] | null> {
+  const results = await searchMusic<RawAlbum>(term, 'album', limit);
+  return results?.filter((r) => r.wrapperType === 'collection').map(toAlbum) ?? null;
+}
+
+export async function searchArtists(term: string, limit = 8): Promise<Artist[] | null> {
+  const results = await searchMusic<RawArtist>(term, 'musicArtist', limit);
+  return results?.filter((r) => r.wrapperType === 'artist').map(toArtist) ?? null;
 }
 
 export async function lookupArtist(artistId: string): Promise<Artist | null> {

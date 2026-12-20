@@ -1,6 +1,6 @@
 // apps/api/src/routes/catalog.ts
 import { Hono, type Context } from 'hono';
-import type { ApiResult, ArtistProfile, SearchResults } from '@music/types';
+import type { ApiResult, ArtistProfile, SearchResults, Track } from '@music/types';
 import {
   searchQuerySchema,
   searchTracksQuerySchema,
@@ -33,6 +33,24 @@ function fail(error: string): ApiResult<never> {
   return { ok: false, error };
 }
 
+function searchUnavailable(c: Context) {
+  c.header('Cache-Control', 'no-store');
+  return c.json(fail('Music search is temporarily unavailable. Please try again.'), 503);
+}
+
+const genreTrackRequests = new Map<string, Promise<Track[] | null>>();
+
+async function loadGenreTrackPage({ slug, terms }: { slug: string; terms: string[] }, offset: number) {
+  const request = genreTrackRequests.get(slug) ??
+    cached(`genre-tracks:${slug}`, CACHE_TTL_MS.charts, () => itunes.searchTracksByTerms(terms))
+      .finally(() => genreTrackRequests.delete(slug));
+  genreTrackRequests.set(slug, request);
+
+  const tracks = (await request) ?? [];
+  const end = offset + 10;
+  return { tracks: tracks.slice(offset, end), hasMore: tracks.length > end };
+}
+
 /** Mirrors the in-process cache's TTL as an HTTP Cache-Control header, so
  * a repeat request within that window can be served by the browser (or
  * any CDN in front) without a round trip at all — not just skip iTunes,
@@ -54,15 +72,16 @@ catalog.get('/search', async (c) => {
   }
   const { q } = parsed.data;
 
-  const results = await cached<SearchResults>(`search:${q}`, CACHE_TTL_MS.search, async () => {
+  const results = await cached<SearchResults | null>(`search:${q}`, CACHE_TTL_MS.search, async () => {
     const [tracks, albums, artists] = await Promise.all([
       itunes.searchTracks(q, 16),
       itunes.searchAlbums(q, 8),
       itunes.searchArtists(q, 6),
     ]);
-    return { tracks, albums, artists };
+    return tracks && albums && artists ? { tracks, albums, artists } : null;
   });
 
+  if (!results) return searchUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.search);
   return c.json(ok(results));
 });
@@ -85,6 +104,7 @@ catalog.get('/search/tracks', async (c) => {
     itunes.searchTracksPage(q, offset, 10),
   );
 
+  if (!result) return searchUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.search);
   return c.json(ok(result));
 });
@@ -131,9 +151,7 @@ catalog.get('/genres/:slug/tracks', async (c) => {
   const genre = findGenre(parsedGenre.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
   const { offset } = parsedQuery.data;
-  const page = await cached(`genre-tracks:${genre.slug}:${offset}`, CACHE_TTL_MS.charts, () =>
-    itunes.searchTracksByTermsPage(genre.terms, offset, 10),
-  );
+  const page = await loadGenreTrackPage(genre, offset);
   setCacheHeader(c, CACHE_TTL_MS.charts);
   return c.json(ok(page));
 });
@@ -145,16 +163,13 @@ catalog.get('/genres/:slug', async (c) => {
   const genre = findGenre(parsed.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
 
-  const result = await cached(`genre:${genre.slug}`, CACHE_TTL_MS.charts, async () => {
-    const [page, albums] = await Promise.all([
-      itunes.searchTracksByTermsPage(genre.terms, 0, 10),
-      itunes.searchAlbums(genre.terms[0], 8),
-    ]);
-    return { genre: { slug: genre.slug, label: genre.label }, ...page, albums };
-  });
+  const [page, albums] = await Promise.all([
+    loadGenreTrackPage(genre, 0),
+    cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8)),
+  ]);
 
   setCacheHeader(c, CACHE_TTL_MS.charts);
-  return c.json(ok(result));
+  return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [] }));
 });
 
 // GET /catalog/artists/resolve?name=...
@@ -168,7 +183,7 @@ catalog.get('/artists/resolve', async (c) => {
   const artist = await cached(`artist-name:${name.toLocaleLowerCase()}`, CACHE_TTL_MS.artist, async () => {
     const candidates = await itunes.searchArtists(name, 20);
     const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase();
-    return candidates.find((candidate) => normalize(candidate.name) === normalize(name)) ?? null;
+    return candidates?.find((candidate) => normalize(candidate.name) === normalize(name)) ?? null;
   });
 
   if (!artist) return c.json(fail('artist not found'), 404);
