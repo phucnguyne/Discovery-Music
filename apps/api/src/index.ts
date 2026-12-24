@@ -73,7 +73,7 @@ app.use(
 // basically free.
 app.use('*', compress());
 
-// One structured line per request: method, path, status, and how long it
+// One structured line per request: method, path, and how long it
 // took. This is the "monitoring" a small single-instance API actually
 // needs day to day — enough to grep for slow endpoints or a spike in 5xx
 // from whatever's collecting this process's stdout, without wiring up a
@@ -83,7 +83,7 @@ app.use('*', async (c, next) => {
   await next();
   const ms = Date.now() - start;
   // eslint-disable-next-line no-console
-  console.log(`${c.req.method} ${c.req.path} ${c.res.status} ${ms}ms`);
+  console.log(`${c.req.method} ${c.req.path} ${ms}ms`);
 });
 
 app.get('/health', (c) => c.json({ ok: true, service: '@music/api' }));
