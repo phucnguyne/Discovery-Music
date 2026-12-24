@@ -5,6 +5,7 @@ import SectionHeader from '../../components/SectionHeader.astro';
 import TrackRow from '../../components/TrackRow.astro';
 import VinylArt from '../../components/VinylArt.astro';
 import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 
 export const prerender = false;
@@ -23,6 +24,7 @@ try {
 }
 
 const { album, tracks } = result;
+setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-albums', `album-${album.id}`]);
 const playableCount = tracks.filter((t) => t.previewUrl).length;
 const returnFrom = Astro.url.searchParams.get('from');
 const searchQuery = Astro.url.searchParams.get('q')?.trim();

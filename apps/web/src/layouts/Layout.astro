@@ -17,6 +17,9 @@ const {
   description = 'Discover songs, albums and artists from the iTunes catalog.',
   noindex = false,
 } = Astro.props;
+if (noindex) {
+  Astro.response.headers.set('Cache-Control', 'private, no-store');
+}
 const siteUrl = import.meta.env.PUBLIC_SITE_URL;
 const canonicalUrl = siteUrl ? new URL(Astro.url.pathname, siteUrl).toString() : undefined;
 ---

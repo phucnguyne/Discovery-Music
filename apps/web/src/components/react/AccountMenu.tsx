@@ -10,8 +10,7 @@ export default function AccountMenu() {
   // fetch (the browser DOES hold and send apps/api's cookie once it's
   // asked to, via credentials:'include'), which means every page load
   // briefly shows "logged out" before this resolves — acceptable
-  // tradeoff for two services on separate onrender.com subdomains with
-  // no shared parent domain to scope a cookie to.
+  // tradeoff for separate web and API deployment origins.
   const [user, setUser] = useState<User | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);

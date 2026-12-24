@@ -24,6 +24,7 @@ try {
 // yet, all of which should fall through to pickRecommendationSeed's own
 // cold-start/random path exactly the same way).
 const history = await api.listeningHistory(Astro.request.headers.get('cookie'));
+Astro.response.headers.set('Cache-Control', 'private, no-store');
 const recommendedSeed = pickRecommendationSeed(history, GENRES);
 let recommended: Awaited<ReturnType<typeof api.genre>>['tracks'] = [];
 try {
