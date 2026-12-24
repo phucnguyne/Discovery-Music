@@ -5,6 +5,7 @@ import SectionHeader from '../../components/SectionHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import SearchTracks from '../../components/react/SearchTracks';
 import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
 import { GENRES } from '@music/types';
 
 export const prerender = false;
@@ -23,11 +24,13 @@ let apiUnreachable = false;
 
 try {
   const result = await api.genre(slug);
+  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-genres', `genre-${slug}`]);
   tracks = result.tracks;
   hasMore = result.hasMore;
   albums = result.albums;
 } catch {
   apiUnreachable = true;
+  Astro.response.headers.set('Cache-Control', 'no-store');
 }
 ---
 

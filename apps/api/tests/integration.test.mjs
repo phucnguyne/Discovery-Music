@@ -79,6 +79,7 @@ test('creates an account, signs in, and updates its profile', async () => {
 
   const cookie = await signIn(email);
   const profile = await request('GET', '/auth/me', 200, { cookie });
+  assert.equal(profile.headers.get('Cache-Control'), 'private, no-store');
   assert.equal(profile.data.email, email);
   assert.equal(profile.data.displayName, 'Test Listener');
 
@@ -92,6 +93,7 @@ test('persists favorites, followed artists, listening history, and playlist trac
   await request('GET', '/me/favorites', 401);
   await request('POST', '/me/favorites', 201, { cookie, body: track });
   const favorites = await request('GET', '/me/favorites', 200, { cookie });
+  assert.equal(favorites.headers.get('Cache-Control'), 'private, no-store');
   assert.deepEqual(favorites.data.map(({ id }) => id), [track.trackId]);
 
   await request('POST', '/me/following', 201, {
@@ -154,6 +156,8 @@ test('interleaves genre keywords and keeps each track once across pages', async 
   assert.deepEqual(nextIds, [8, 104, 9, 10, 105, 11, 12, 106, 13, 14].map(String));
   assert.equal(new Set([...firstIds, ...nextIds]).size, 20);
   assert.equal(first.data.tracks[0].previewUrl, previewUrl);
+  assert.match(first.headers.get('Vercel-CDN-Cache-Control'), /s-maxage=900/);
+  assert.equal(first.headers.get('Vercel-Cache-Tag'), 'catalog-genres,genre-rock');
   assert.equal(first.data.hasMore, true);
   assert.equal(next.data.hasMore, false);
 

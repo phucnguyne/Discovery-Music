@@ -7,6 +7,7 @@ import SearchTracks from '../../components/react/SearchTracks';
 import ArtistFollowButton from '../../components/react/ArtistFollowButton';
 import VinylArt from '../../components/VinylArt.astro';
 import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 
 export const prerender = false;
@@ -25,6 +26,7 @@ try {
 }
 
 const { artist, albums, topTracks, hasMoreTopTracks } = profile;
+setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-artists', `artist-${artist.id}`]);
 const featureArt = albums[0]?.coverUrl || '/favicon.svg';
 const searchQuery = Astro.url.searchParams.get('from') === 'search'
   ? Astro.url.searchParams.get('q')?.trim()

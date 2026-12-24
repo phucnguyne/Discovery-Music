@@ -19,7 +19,7 @@ import { withinRateLimit, clientIp } from '../lib/rate-limit.js';
 export const catalog = new Hono();
 
 catalog.use('*', async (c, next) => {
-  if (!withinRateLimit(`catalog:${clientIp(c)}`, 120, 60 * 1000)) {
+  if (!(await withinRateLimit(`catalog:${clientIp(c)}`, 120, 60 * 1000))) {
     return c.json(fail('too many requests, try again shortly'), 429);
   }
   await next();
@@ -51,18 +51,19 @@ async function loadGenreTrackPage({ slug, terms }: { slug: string; terms: string
   return { tracks: tracks.slice(offset, end), hasMore: tracks.length > end };
 }
 
-/** Mirrors the in-process cache's TTL as an HTTP Cache-Control header, so
- * a repeat request within that window can be served by the browser (or
- * any CDN in front) without a round trip at all — not just skip iTunes,
- * skip the network entirely. `public` is safe here: none of these catalog
- * routes read cookies or vary per-user. */
-function setCacheHeader(c: Context, ttlMs: number) {
-  c.header('Cache-Control', `public, max-age=${Math.floor(ttlMs / 1000)}`);
+/** Catalog responses are public and can be cached at Vercel's CDN. Cache
+ * tags let operators invalidate stale provider data without waiting for TTL. */
+function setCacheHeader(c: Context, ttlMs: number, tags: string[] = ['catalog']) {
+  const seconds = Math.floor(ttlMs / 1000);
+  const staleSeconds = Math.max(seconds * 4, 3600);
+  c.header('Cache-Control', `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${staleSeconds}`);
+  c.header('Vercel-CDN-Cache-Control', `public, s-maxage=${seconds}, stale-while-revalidate=${staleSeconds}`);
+  c.header('Vercel-Cache-Tag', tags.join(','));
 }
 
 // GET /catalog/search?q=...
 catalog.get('/search', async (c) => {
-  if (!withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000)) {
+  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
     return c.json(fail('too many searches, slow down a moment'), 429);
   }
 
@@ -82,13 +83,13 @@ catalog.get('/search', async (c) => {
   });
 
   if (!results) return searchUnavailable(c);
-  setCacheHeader(c, CACHE_TTL_MS.search);
+  setCacheHeader(c, CACHE_TTL_MS.search, ['catalog-search']);
   return c.json(ok(results));
 });
 
 // GET /catalog/search/tracks?q=...&offset=10
 catalog.get('/search/tracks', async (c) => {
-  if (!withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000)) {
+  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
     return c.json(fail('too many searches, slow down a moment'), 429);
   }
 
@@ -105,7 +106,7 @@ catalog.get('/search/tracks', async (c) => {
   );
 
   if (!result) return searchUnavailable(c);
-  setCacheHeader(c, CACHE_TTL_MS.search);
+  setCacheHeader(c, CACHE_TTL_MS.search, ['catalog-search']);
   return c.json(ok(result));
 });
 
@@ -117,7 +118,7 @@ catalog.get('/charts/trending', async (c) => {
   const tracks = await cached(`charts:trending:${countryCode}`, CACHE_TTL_MS.charts, () =>
     itunes.fetchTopSongs(countryCode, 10),
   );
-  setCacheHeader(c, CACHE_TTL_MS.charts);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-trending-${countryCode}`]);
   return c.json(ok(tracks));
 });
 
@@ -129,13 +130,13 @@ catalog.get('/charts/new-releases', async (c) => {
   const albums = await cached(`charts:new-releases:${countryCode}`, CACHE_TTL_MS.charts, () =>
     itunes.fetchTopAlbums(countryCode, 10),
   );
-  setCacheHeader(c, CACHE_TTL_MS.charts);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-new-releases-${countryCode}`]);
   return c.json(ok(albums));
 });
 
 // GET /catalog/genres/:slug
 catalog.get('/genres/:slug/tracks', async (c) => {
-  if (!withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000)) {
+  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
     return c.json(fail('too many searches, slow down a moment'), 429);
   }
 
@@ -152,7 +153,7 @@ catalog.get('/genres/:slug/tracks', async (c) => {
   if (!genre) return c.json(fail('unknown genre'), 404);
   const { offset } = parsedQuery.data;
   const page = await loadGenreTrackPage(genre, offset);
-  setCacheHeader(c, CACHE_TTL_MS.charts);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   return c.json(ok(page));
 });
 
@@ -168,7 +169,7 @@ catalog.get('/genres/:slug', async (c) => {
     cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8)),
   ]);
 
-  setCacheHeader(c, CACHE_TTL_MS.charts);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [] }));
 });
 
@@ -187,7 +188,7 @@ catalog.get('/artists/resolve', async (c) => {
   });
 
   if (!artist) return c.json(fail('artist not found'), 404);
-  setCacheHeader(c, CACHE_TTL_MS.artist);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists']);
   return c.json(ok(artist));
 });
 
@@ -213,7 +214,7 @@ catalog.get('/artists/:id', async (c) => {
   });
 
   if (!profile) return c.json(fail('artist not found'), 404);
-  setCacheHeader(c, CACHE_TTL_MS.artist);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
   return c.json(ok(profile));
 });
 
@@ -233,7 +234,7 @@ catalog.get('/artists/:id/tracks', async (c) => {
   const page = await cached(`artist-tracks:${id}:${offset}`, CACHE_TTL_MS.artist, () =>
     itunes.lookupArtistTopTracks(id, offset, 10),
   );
-  setCacheHeader(c, CACHE_TTL_MS.artist);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
   return c.json(ok(page));
 });
 
@@ -249,6 +250,6 @@ catalog.get('/albums/:id', async (c) => {
   const result = await cached(`album:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupAlbum(id, 200));
 
   if (!result) return c.json(fail('album not found'), 404);
-  setCacheHeader(c, CACHE_TTL_MS.artist);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-albums', `album-${id}`]);
   return c.json(ok(result));
 });
