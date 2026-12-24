@@ -23,6 +23,11 @@ import { getSessionUserId } from '../lib/session.js';
 
 export const auth = new Hono();
 
+auth.use('*', async (c, next) => {
+  c.header('Cache-Control', 'private, no-store');
+  await next();
+});
+
 function ok<T>(data: T): ApiResult<T> {
   return { ok: true, data };
 }
@@ -66,7 +71,7 @@ auth.post('/signup', async (c) => {
   // up a couple of accounts, tight enough to blunt a scripted spam run
   // (each one forces a scrypt hash server-side, so this is as much about
   // protecting CPU as it is about junk accounts).
-  if (!withinRateLimit(`signup:${clientIp(c)}`, 10, 60 * 60 * 1000)) {
+  if (!(await withinRateLimit(`signup:${clientIp(c)}`, 10, 60 * 60 * 1000))) {
     return c.json(err('too many accounts created recently, try again later'), 429);
   }
 
@@ -101,8 +106,10 @@ auth.post('/login', async (c) => {
   }
   const { email, password } = parsed.data;
 
-  const ipAllowed = withinRateLimit(`login-ip:${clientIp(c)}`, 30, 15 * 60 * 1000);
-  const accountAllowed = withinRateLimit(`login-email:${email}`, 8, 15 * 60 * 1000);
+  const [ipAllowed, accountAllowed] = await Promise.all([
+    withinRateLimit(`login-ip:${clientIp(c)}`, 30, 15 * 60 * 1000),
+    withinRateLimit(`login-email:${email}`, 8, 15 * 60 * 1000),
+  ]);
   if (!ipAllowed || !accountAllowed) {
     return c.json(err('too many attempts, try again later'), 429);
   }

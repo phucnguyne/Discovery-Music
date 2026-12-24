@@ -24,6 +24,11 @@ import { hashPassword, verifyPassword, toPublicUser } from '../lib/auth.js';
 
 export const me = new Hono();
 
+me.use('*', async (c, next) => {
+  c.header('Cache-Control', 'private, no-store');
+  await next();
+});
+
 function ok<T>(data: T): ApiResult<T> {
   return { ok: true, data };
 }

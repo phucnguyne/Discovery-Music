@@ -1,28 +1,13 @@
 // apps/api/src/index.ts
-import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { compress } from 'hono/compress';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
-import { API_PORT, WEB_ORIGIN } from '@music/config';
+import { WEB_ORIGIN } from '@music/config';
 import { catalog } from './routes/catalog.js';
 import { auth } from './routes/auth.js';
 import { me } from './routes/me.js';
-
-// A crash outside any single request (a bad startup import, a rejected
-// promise nobody awaited) would otherwise take the whole process down
-// silently or with an unhelpful default trace — log it clearly instead,
-// so a crash-loop shows up as a readable line in whatever's tailing this
-// process's stdout (Render's logs, a `pm2 logs`, etc.), not a blank exit.
-process.on('unhandledRejection', (reason) => {
-  // eslint-disable-next-line no-console
-  console.error('@music/api: unhandled rejection', reason);
-});
-process.on('uncaughtException', (err) => {
-  // eslint-disable-next-line no-console
-  console.error('@music/api: uncaught exception', err);
-});
 
 const app = new Hono();
 const allowedOrigin = new URL(WEB_ORIGIN).origin;
@@ -115,7 +100,4 @@ app.onError((err, c) => {
   return c.json({ ok: false, error: 'internal server error' }, 500);
 });
 
-serve({ fetch: app.fetch, port: API_PORT, hostname: '0.0.0.0' }, (info) => {
-  // eslint-disable-next-line no-console
-  console.log(`@music/api listening on http://0.0.0.0:${info.port}`);
-});
+export default app;

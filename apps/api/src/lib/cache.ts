@@ -1,9 +1,7 @@
 // apps/api/src/lib/cache.ts
 //
-// Deliberately not Redis yet. The doc's own staging says start simple —
-// this in-process cache buys the iTunes API some breathing room during
-// dev/demo traffic. Swap for @music/cache-redis later without touching
-// call sites: same get/set(ttl) shape.
+// This small per-instance cache avoids repeat provider lookups on a warm
+// function. Public catalog responses are shared across instances by the CDN.
 
 interface Entry<T> {
   value: T;
