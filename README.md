@@ -14,11 +14,13 @@ genres — with previews, favorites, playlists, and recommendations.**
 
 [Getting Started](#-getting-started) · [API Reference](#-api-reference) · [Deployment](#-deployment)
 
-### Demo
+### Live demo
 
-- [Open the web app](https://music-web-vemj.onrender.com/)
-- [Open the API](https://music-api-64yc.onrender.com/)
-- [API health check](https://music-api-64yc.onrender.com/health)
+[Open the web app](https://discovery-music-web.vercel.app/) · [API health check](https://discovery-music-api.vercel.app/health)
+
+The web app and Hono API are configured as separate Vercel projects. See
+[Deployment](#-deployment) for project roots, environment variables, and
+cache invalidation.
 
 </div>
 
@@ -32,6 +34,7 @@ genres — with previews, favorites, playlists, and recommendations.**
 | ➕ **Load more** | Load 10 additional songs at a time on the search results page |
 | 📈 **Charts** | Browse trending songs and new releases from Apple’s charts feed |
 | 🎸 **Genres** | Explore curated song and album results across 10 genres |
+| 🎵 **Song details** | View a song's artist, album, genre, and duration |
 | 👤 **Artist profiles** | View artist details, top tracks, and albums |
 | 💿 **Album tracklists** | Open an album to browse its tracks and available previews |
 | ▶️ **Music player** | Play 30-second previews and keep playback while navigating |
@@ -47,36 +50,39 @@ genres — with previews, favorites, playlists, and recommendations.**
 ## 🏗️ Architecture
 
 ```
-┌───────────────────────────────────────────────────────────┐
-│                  Browser / Web client                     │
-│             Astro SSR pages + React islands               │
-└────────────────────────────┬──────────────────────────────┘
-                             │ HTTPS / JSON / session cookies
-┌────────────────────────────▼──────────────────────────────┐
-│                   @music/api-client                       │
-│               Shared typed API interface                  │
-└────────────────────────────┬──────────────────────────────┘
-                             │
-┌────────────────────────────▼──────────────────────────────┐
-│                   @music/api (Hono)                       │
-│  Auth · Catalog · Favorites · Playlists · Listening history│
-└─────────────┬───────────────────────────────┬─────────────┘
-              │                               │
-┌─────────────▼──────────────┐  ┌─────────────▼─────────────┐
-│ Drizzle ORM + PostgreSQL   │  │ In-process cache and      │
-│ PGlite for local development│  │ rate limiter              │
-└────────────────────────────┘  └─────────────┬─────────────┘
-                                               │
-                                  ┌────────────▼─────────────┐
-                                  │ iTunes Search API and    │
-                                  │ Apple charts feed        │
-                                  └──────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│ Browser · Astro SSR + React islands · Vercel CDN           │
+│ Public catalog/detail pages cached; private pages CSR      │
+│ Persistent client-side React audio player                  │
+└─────────────────────────────┬──────────────────────────────┘
+                              │ HTTPS / JSON / session cookies
+┌─────────────────────────────▼──────────────────────────────┐
+│                  @music/api-client                         │
+│               Shared typed API interface                   │
+└─────────────────────────────┬──────────────────────────────┘
+                              │
+┌─────────────────────────────▼──────────────────────────────┐
+│                @music/api · Hono Vercel Function           │
+│  Auth · Catalog · Favorites · Playlists · Listening history │
+└───────────────┬──────────────────┬─────────────────────────┘
+                │                  │
+┌───────────────▼─────────┐ ┌──────▼────────────────────────┐
+│ Drizzle + managed       │ │ Vercel CDN response cache     │
+│ PostgreSQL              │ │ Upstash Redis rate limiting   │
+└─────────────────────────┘ └──────┬────────────────────────┘
+                                   │
+                 ┌─────────────────▼───────────────────────┐
+                 │ iTunes/Apple catalog + Supabase Storage  │
+                 │ for owned media assets only              │
+                 └─────────────────────────────────────────┘
 ```
 
 The API owns the external music-provider integration and maps its responses
 to shared `@music/types`. The web app calls the API through the shared typed
-client rather than calling iTunes directly. Shared packages also contain
-validation schemas and recommendation logic.
+client rather than calling iTunes directly. The public home, song, artist,
+album, and genre pages use Vercel CDN caching with tag-based invalidation.
+Account and library data loads in React islands through private API responses.
+Shared packages also contain validation schemas and recommendation logic.
 
 The monorepo is structured so another client, such as a future mobile app,
 can reuse the shared API client, types, validation, and domain packages.
@@ -90,7 +96,7 @@ There is no mobile application in this repository yet.
 
 | Tool | Purpose |
 |------|---------|
-| Astro 7 | Server-rendered pages and application shell |
+| Astro 7 + Vercel adapter | Server-rendered public pages and application shell |
 | React 19 | Interactive islands such as search and music playback |
 | TypeScript | Type-safe UI and client code |
 | CSS | Shared design tokens, responsive layouts, and component styles |
@@ -101,9 +107,11 @@ There is no mobile application in this repository yet.
 | Tool | Purpose |
 |------|---------|
 | Hono | HTTP API and middleware |
+| Upstash Redis | Shared rate limits across serverless API instances |
 | Drizzle ORM | Database access and schema management |
 | PGlite | Embedded PostgreSQL for local development |
 | PostgreSQL | Production database option, including Supabase or Neon |
+| Supabase Storage | Optional CDN-backed storage for project-owned or licensed media |
 | Zod | Shared request validation |
 | Node.js crypto | Password hashing and token utilities |
 
@@ -128,13 +136,14 @@ music-discovery-monorepo/
 │   │   │   ├── db/                  # Drizzle schema, client, migrations
 │   │   │   ├── lib/                 # Auth, cache, providers, rate limiting
 │   │   │   ├── routes/              # Auth, catalog, and user routes
-│   │   │   └── index.ts             # Middleware and server entry point
+│   │   │   ├── index.ts             # Hono app exported to Vercel
+│   │   │   └── server.ts            # Local Node server entry point
 │   │   └── drizzle/                 # SQL migrations
 │   └── web/                         # Astro + React frontend
 │       └── src/
 │           ├── components/          # Astro components and React islands
 │           ├── layouts/             # Shared page layout and metadata
-│           ├── lib/                 # API client and browser helpers
+│           ├── lib/                 # API client, cache headers, browser helpers
 │           ├── pages/               # Home, search, genre, artist, album, account
 │           └── styles/              # Global styles and design tokens
 ├── packages/
@@ -143,7 +152,6 @@ music-discovery-monorepo/
 │   ├── domain/                      # Recommendation and domain logic
 │   ├── types/                       # Shared TypeScript types
 │   └── validation/                  # Shared Zod schemas
-├── render.yaml                      # Render Blueprint for web and API
 ├── pnpm-workspace.yaml
 ├── turbo.json
 └── package.json
@@ -165,13 +173,19 @@ Song previews are limited to 30 seconds. Genre pages use curated search terms
 because the iTunes Search API does not provide a dedicated genre-browse
 endpoint.
 
+Previews and catalog artwork continue to use their provider URLs; the app does
+not copy those files into its source tree or deployment. If the project later
+adds audio or cover art that it owns or is licensed to host, store it in
+Supabase Storage and serve it from its CDN. Do not deploy media files with the
+Vercel functions or static build output.
+
 ---
 
 ## 🚀 Getting Started
 
 ### Requirements
 
-- Node.js `>=22.12.0`
+- Node.js `22.x` (use the latest patch release)
 - pnpm `11.24.0` (the version declared in `package.json`)
 
 Enable pnpm through Corepack if it is not already available:
@@ -270,6 +284,7 @@ The API is served by `apps/api`. Routes return JSON using the shape
 | GET | `/catalog/search/tracks?q=...&offset=10` | Retrieve a 10-song page for “load more” |
 | GET | `/catalog/charts/trending?country=us` | Trending songs |
 | GET | `/catalog/charts/new-releases?country=us` | New-release albums |
+| GET | `/catalog/tracks/:id` | Song details |
 | GET | `/catalog/genres/:slug` | Songs and albums for a known genre |
 | GET | `/catalog/artists/:id` | Artist profile, albums, and top tracks |
 | GET | `/catalog/artists/:id/tracks?offset=10` | Retrieve the next 10 artist tracks |
@@ -342,51 +357,103 @@ The [CI workflow](.github/workflows/ci.yml) runs these checks on pull requests
 and pushes to `main`. It also applies the migrations twice to a disposable
 PostgreSQL database.
 
-Use `pnpm test` to smoke-test the deployed web homepage and API health endpoint.
-Set `WEB_URL` and `API_URL` to test a different deployment.
+Run the smoke tests against the public Vercel deployments.
+
+```bash
+WEB_URL=https://discovery-music-web.vercel.app \
+API_URL=https://discovery-music-api.vercel.app pnpm test
+```
 
 ---
 
 ## 🚢 Deployment
 
-The repository includes a [Render Blueprint](render.yaml) that defines two
-web services: `music-api` and `music-web`. A PostgreSQL database must also be
-configured for production accounts and user data.
+Deploy the monorepo as **two Vercel projects** so the Astro web app and Hono
+API can scale and be configured independently. Connect the repository to both
+projects and set each project's root directory and framework preset.
 
-1. Create a PostgreSQL database with a provider such as Supabase or Neon.
-2. Apply the checked-in migrations using the target database URL and API
-   JWT secret. Run this from a clean checkout so a local `apps/api/.env` cannot
-   override the deployment settings.
+| Project | Root directory | Framework | Production URL |
+|---------|----------------|-----------|----------------|
+| Web | `apps/web` | Astro | [Web app](https://discovery-music-web.vercel.app/) |
+| API | `apps/api` | Hono | [API health check](https://discovery-music-api.vercel.app/health) |
+
+Both projects use Node.js `22.x`. Vercel deploys `main` to Production, and
+automatic Preview Deployments are disabled. The API bundles its Hono app as
+`dist/src/index.js` with `pnpm --filter @music/api build`. Its `vercel.json`
+sets the output directory to `dist`. The Web project uses the Astro adapter.
+
+### Production services and environment
+
+1. Provision managed PostgreSQL (Supabase or Neon) and use its pooled
+   connection string for serverless workloads. Apply migrations from a
+   trusted local checkout:
 
    ```bash
    DATABASE_URL="postgresql://..." JWT_SECRET="..." \
      pnpm --filter @music/api db:migrate
    ```
 
-3. Deploy the repository through **New → Blueprint** in Render.
-4. Configure `music-api` with:
-   - `DATABASE_URL` — the PostgreSQL connection string.
-   - `JWT_SECRET` — generate a strong secret; Render can generate one.
-   - `WEB_ORIGIN` — the public origin of `music-web`, with scheme and host,
-     and no trailing slash.
-5. Configure `music-web` with:
-   - `PUBLIC_API_BASE_URL` — the public origin of `music-api`.
-   - Optionally, `PUBLIC_SITE_URL` — the public origin of `music-web` for
-     canonical and Open Graph metadata.
-6. After the first deploy, verify the actual service URLs and update the
-   origin variables if Render assigned different URLs. Redeploy the web app
-   after changing `PUBLIC_API_BASE_URL`, since it is included in the browser
-   bundle at build time.
+2. Configure the **API Vercel project**:
+   - `DATABASE_URL` — pooled PostgreSQL connection string.
+   - `JWT_SECRET` — long, random secret.
+   - `WEB_ORIGIN` — `https://discovery-music-web.vercel.app`.
+   - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` — Upstash Redis
+     credentials for rate limits shared across function instances. Configure
+     them in every Vercel environment used to run the API.
 
-The API binds to `PORT` when provided by the host, otherwise to `API_PORT` or
-port `4322`. The web service should bind to `0.0.0.0` in hosted environments.
+3. Configure the **Web Vercel project**:
+   - `PUBLIC_API_BASE_URL` — `https://discovery-music-api.vercel.app`.
+   - `PUBLIC_SITE_URL` — `https://discovery-music-web.vercel.app` for canonical
+     and Open Graph URLs.
+
+4. Choose a Vercel function region near the PostgreSQL region. Verify the API
+   `/health` endpoint and the web app after deployment. Update the environment
+   variables to the final custom domains before switching DNS.
+
+### Rendering and caching
+
+- The home page and song, artist, album, and genre pages render on the server.
+  Their public HTML and catalog API responses use Vercel CDN cache headers
+  with `stale-while-revalidate`. The home and genre pages are fresh for
+  15 minutes, and song, album, and artist details for 30 minutes. The search
+  API uses a one-minute cache.
+- Responses carry Vercel cache tags such as `artist-<id>`,
+  `album-<id>`, `catalog-artists`, and `catalog-albums`. To make updated
+  public data visible before its TTL expires, invalidate tags from the
+  corresponding linked Vercel project:
+
+  ```bash
+  vercel cache invalidate --tag catalog-artists,artist-123
+  vercel cache invalidate --tag catalog-albums,album-456
+  ```
+
+  Replace the example IDs with the target catalog ID. Run invalidation against
+  both web and API projects when refreshing a detail page and its API data.
+  Tag invalidation serves stale data while the next request refreshes it.
+- Home recommendations load in a React island when the section becomes
+  visible. Account, profile, and library pages load personal data in the
+  browser, and the API returns it with `Cache-Control: private, no-store`.
+- The persistent React audio player stays in the browser. Audio is fetched
+  directly from the catalog provider or media storage, never streamed through
+  a Vercel function.
+
+### Media storage
+
+The current app displays Apple/iTunes preview and artwork URLs and does not
+upload media. For project-owned or licensed audio and cover images, use
+Supabase Storage buckets and their CDN URLs (public covers where appropriate;
+private audio can use short-lived signed URLs). Keep storage credentials
+server-side, and keep all media out of Git, Vercel function bundles, and
+deployment artifacts. Do not rehost provider audio or artwork without the
+rights to do so.
 
 ---
 
 ## ⚠️ Known Limitations
 
-- The in-process API cache and rate limiter are per instance. Multi-instance
-  deployments should move them to shared infrastructure such as Redis.
+- The in-process API cache is only a best-effort per-instance layer; Vercel's
+  tagged CDN cache is the shared cache for public catalog responses. Rate
+  limits use Upstash Redis and require its credentials in production.
 - iTunes results and Apple charts may omit preview URLs, artist IDs, or other
   metadata; the UI handles these fields as optional.
 - Previews are 30-second clips, subject to Apple’s catalog availability.
