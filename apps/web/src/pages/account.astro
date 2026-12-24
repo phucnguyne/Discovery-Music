@@ -3,6 +3,8 @@ import Layout from '../layouts/Layout.astro';
 import TopBar from '../components/TopBar.astro';
 import AccountForm from '../components/react/AccountForm';
 
+export const prerender = true;
+
 // No SSR auth gate here — see AccountForm.tsx's comment: apps/api and
 // apps/web are different domains in prod, so Astro's SSR has no way to
 // see the session cookie. AccountForm checks client-side instead and

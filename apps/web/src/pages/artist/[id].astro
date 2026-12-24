@@ -43,7 +43,7 @@ const albumHref = (albumId: string) =>
   <TopBar eyebrow="Artist" title={artist.name} backHref={artistBackHref} backLabel="search" />
 
   <section class="artist-hero">
-    <VinylArt src={featureArt} alt={`${artist.name} artwork`} size={150} ring={false} />
+    <VinylArt src={featureArt} alt={`${artist.name} artwork`} size={150} ring={false} priority />
     <div>
       <p class="artist-hero__genre">{artist.genre}</p>
       <p class="artist-hero__count">

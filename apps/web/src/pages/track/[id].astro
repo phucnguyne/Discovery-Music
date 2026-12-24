@@ -1,0 +1,81 @@
+---
+import type { Track } from '@music/types';
+import { MusicApiError } from '@music/api-client';
+import Layout from '../../layouts/Layout.astro';
+import TopBar from '../../components/TopBar.astro';
+import ArtistCredits from '../../components/ArtistCredits.astro';
+import VinylArt from '../../components/VinylArt.astro';
+import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
+import { formatDuration, releaseYear } from '../../lib/format';
+
+export const prerender = false;
+
+const { id } = Astro.params;
+let track: Track | null = null;
+let unavailable = false;
+
+if (id) {
+  try {
+    track = await api.track(id);
+  } catch (error) {
+    unavailable = !(error instanceof MusicApiError && (error.status === 400 || error.status === 404));
+  }
+}
+
+if (track) {
+  setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-tracks', `track-${track.id}`]);
+} else {
+  Astro.response.status = unavailable ? 503 : 404;
+  Astro.response.headers.set('Cache-Control', 'no-store');
+}
+
+const title = track?.title ?? (unavailable ? 'Track temporarily unavailable' : 'Track not found');
+const albumHref = track?.albumId ? `/album/${encodeURIComponent(track.albumId)}` : undefined;
+const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durationMs && formatDuration(track.durationMs)].filter(Boolean) : [];
+---
+
+<Layout title={title} description={track ? `${track.title} by ${track.artistName} on Discovery Music.` : undefined} noindex={!track}>
+  <TopBar eyebrow="Track" title={title} backHref={albumHref ?? '/'} backLabel={albumHref ? 'album' : 'home'} />
+
+  {track ? (
+    <section class="track-detail">
+      <VinylArt src={track.coverUrl} alt={`${track.title} artwork`} size={150} ring={false} priority />
+      <div>
+        <div class="track-detail__artist"><ArtistCredits name={track.artistName} artistId={track.artistId} /></div>
+        {track.albumTitle && (
+          <p>{albumHref ? <a href={albumHref}>{track.albumTitle}</a> : track.albumTitle}</p>
+        )}
+        {facts.length > 0 && <p>{facts.join(' · ')}</p>}
+      </div>
+    </section>
+  ) : (
+    <p class="empty-state" role="status">
+      {unavailable ? 'The music catalog is temporarily unavailable. Please try again.' : 'This track is not in the catalog.'}
+    </p>
+  )}
+</Layout>
+
+<style>
+  .track-detail {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin-top: 8px;
+  }
+
+  .track-detail__artist {
+    color: var(--amber);
+    font-weight: 600;
+  }
+
+  .track-detail p {
+    margin-top: 8px;
+    color: var(--ash);
+  }
+
+  .track-detail :global(a:hover) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+</style>

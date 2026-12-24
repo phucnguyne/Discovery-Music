@@ -9,6 +9,7 @@ import {
   artistIdSchema,
   artistNameSchema,
   albumIdSchema,
+  trackIdSchema,
 } from '@music/validation';
 import { CACHE_TTL_MS } from '@music/config';
 import { cached } from '../lib/cache.js';
@@ -36,6 +37,11 @@ function fail(error: string): ApiResult<never> {
 function searchUnavailable(c: Context) {
   c.header('Cache-Control', 'no-store');
   return c.json(fail('Music search is temporarily unavailable. Please try again.'), 503);
+}
+
+function catalogUnavailable(c: Context) {
+  c.header('Cache-Control', 'no-store');
+  return c.json(fail('The music catalog is temporarily unavailable. Please try again.'), 503);
 }
 
 const genreTrackRequests = new Map<string, Promise<Track[] | null>>();
@@ -118,6 +124,7 @@ catalog.get('/charts/trending', async (c) => {
   const tracks = await cached(`charts:trending:${countryCode}`, CACHE_TTL_MS.charts, () =>
     itunes.fetchTopSongs(countryCode, 10),
   );
+  if (!tracks) return catalogUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-trending-${countryCode}`]);
   return c.json(ok(tracks));
 });
@@ -130,8 +137,24 @@ catalog.get('/charts/new-releases', async (c) => {
   const albums = await cached(`charts:new-releases:${countryCode}`, CACHE_TTL_MS.charts, () =>
     itunes.fetchTopAlbums(countryCode, 10),
   );
+  if (!albums) return catalogUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-new-releases-${countryCode}`]);
   return c.json(ok(albums));
+});
+
+catalog.get('/tracks/:id', async (c) => {
+  const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
+  if (!parsed.success) return c.json(fail('invalid track id'), 400);
+  const { id } = parsed.data;
+
+  const tracks = await cached(`track:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id]));
+  if (!tracks) return catalogUnavailable(c);
+
+  const track = tracks.find((result) => result.id === id);
+  if (!track) return c.json(fail('track not found'), 404);
+
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-tracks', `track-${id}`]);
+  return c.json(ok(track));
 });
 
 // GET /catalog/genres/:slug

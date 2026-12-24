@@ -5,33 +5,21 @@ import Hero from '../components/Hero.astro';
 import SectionHeader from '../components/SectionHeader.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import TrackRow from '../components/TrackRow.astro';
+import HomeRecommendations from '../components/react/HomeRecommendations';
 import { api } from '../lib/api';
+import { setPublicCatalogCache } from '../lib/cache';
 import { GENRES } from '@music/types';
-import { pickRecommendationSeed } from '@music/domain';
 
-let trending: Awaited<ReturnType<typeof api.trending>> = [];
-let newAlbums: Awaited<ReturnType<typeof api.newReleases>> = [];
-let apiUnreachable = false;
+const [trendingResult, albumsResult] = await Promise.allSettled([api.trending(), api.newReleases()]);
+const trending = trendingResult.status === 'fulfilled' ? trendingResult.value : [];
+const newAlbums = albumsResult.status === 'fulfilled' ? albumsResult.value : [];
+const apiUnreachable = trendingResult.status === 'rejected' || albumsResult.status === 'rejected';
 
-try {
-  [trending, newAlbums] = await Promise.all([api.trending(), api.newReleases()]);
-} catch {
-  apiUnreachable = true;
-}
-
-// Real listening history once signed in (api.listeningHistory never
-// throws — [] for logged-out, unreachable API, or genuinely no history
-// yet, all of which should fall through to pickRecommendationSeed's own
-// cold-start/random path exactly the same way).
-const history = await api.listeningHistory(Astro.request.headers.get('cookie'));
-Astro.response.headers.set('Cache-Control', 'private, no-store');
-const recommendedSeed = pickRecommendationSeed(history, GENRES);
-let recommended: Awaited<ReturnType<typeof api.genre>>['tracks'] = [];
-try {
-  const genreResult = await api.genre(recommendedSeed.slug);
-  recommended = genreResult.tracks.slice(0, 8);
-} catch {
-  apiUnreachable = true;
+if (apiUnreachable) {
+  Astro.response.headers.set('Cache-Control', 'no-store');
+  if (trendingResult.status === 'rejected' && albumsResult.status === 'rejected') Astro.response.status = 503;
+} else {
+  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', 'catalog-home']);
 }
 
 const heroTrack = trending[0] ?? null;
@@ -108,46 +96,7 @@ const trendingRest = trending.slice(1, 9);
     </div>
   </section>
 
-  <section class="section">
-    <SectionHeader
-      eyebrow={`Because you might like ${recommendedSeed.label}`}
-      title="Recommended for you"
-      seeAllHref={`/genre/${recommendedSeed.slug}`}
-    />
-    {
-      recommended.length > 0 ? (
-        <div class="grid-cards">
-          {recommended.map((t) => (
-            <AlbumCard
-              title={t.title}
-              subtitle={t.artistName}
-              artwork={t.coverUrl}
-              href={
-                t.albumId
-                  ? `/album/${encodeURIComponent(t.albumId)}`
-                  : `/search?q=${encodeURIComponent(t.title)}`
-              }
-              playable={
-                t.previewUrl
-                  ? {
-                      id: t.id,
-                      artist: t.artistName,
-                      artistId: t.artistId,
-                      genre: t.genre,
-                      album: t.albumTitle,
-                      previewUrl: t.previewUrl,
-                      durationMs: t.durationMs,
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </div>
-      ) : (
-        !apiUnreachable && <p class="empty-state">No recommendations to show right now.</p>
-      )
-    }
-  </section>
+  <HomeRecommendations client:visible />
 </Layout>
 
 <style>

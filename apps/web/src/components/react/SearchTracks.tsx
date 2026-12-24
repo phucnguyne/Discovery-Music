@@ -8,6 +8,8 @@ type Props = {
   initialTracks: Track[];
   hasMore: boolean;
   heading?: string;
+  eyebrow?: string;
+  seeAllHref?: string;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
@@ -21,6 +23,8 @@ export default function SearchTracks({
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
+  eyebrow,
+  seeAllHref,
 }: Props) {
   const [tracks, setTracks] = useState(initialTracks);
   const [offset, setOffset] = useState(initialTracks.length);
@@ -50,7 +54,11 @@ export default function SearchTracks({
   return (
     <section className="section" aria-labelledby="search-tracks-heading">
       <div className="section-head">
-        <h2 id="search-tracks-heading">{heading}</h2>
+        <div>
+          {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+          <h2 id="search-tracks-heading">{heading}</h2>
+        </div>
+        {seeAllHref && <a className="see-all" href={seeAllHref}>See all →</a>}
       </div>
       <div className="track-list" aria-busy={loading}>
         {tracks.map((track, index) => (
@@ -65,7 +73,7 @@ export default function SearchTracks({
               height={44}
             />
             <div className="track-row__meta">
-              <p className="track-row__title">{track.title}</p>
+              <p className="track-row__title"><a href={`/track/${encodeURIComponent(track.id)}`}>{track.title}</a></p>
               <ArtistNames className="track-row__artist" name={track.artistName} artistId={track.artistId} />
             </div>
             <span className="track-row__duration">{formatDuration(track.durationMs)}</span>

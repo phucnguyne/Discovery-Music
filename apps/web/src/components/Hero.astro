@@ -17,7 +17,7 @@ const artists = track ? getDisplayArtists(track.artistName, track.artistId) : []
     <section class="hero">
       <div class="hero__copy">
         <span class="hero__eyebrow">No. 1 on today's chart</span>
-        <h2 class="hero__title">{track.title}</h2>
+        <h2 class="hero__title"><a href={`/track/${encodeURIComponent(track.id)}`}>{track.title}</a></h2>
         <p class="hero__artist">
           {artists.map((artist, index) => (
             <>
@@ -55,7 +55,7 @@ const artists = track ? getDisplayArtists(track.artistName, track.artistId) : []
         </div>
       </div>
       <div class="hero__panel">
-        <VinylArt src={artwork} alt={`${track.title} artwork`} trackId={track.id} size={220} />
+        <VinylArt src={artwork} alt={`${track.title} artwork`} trackId={track.id} size={220} priority />
       </div>
     </section>
   )

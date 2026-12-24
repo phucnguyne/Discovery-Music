@@ -242,3 +242,64 @@ test('returns successful empty results when Apple finds no matches', async (t) =
   const tracks = await request('GET', '/catalog/search/tracks?q=genuinely-empty&offset=10', 200);
   assert.deepEqual(tracks.data, { tracks: [], hasMore: false });
 });
+
+test('loads chart metadata in one ID lookup and skips unused album track lookups', async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    requests.push(url);
+    if (url.pathname.endsWith('/songs.json')) {
+      return Response.json({ feed: { results: [{ id: '501', name: 'First', artistName: 'Artist' }, { id: '502', name: 'Second', artistName: 'Artist' }] } });
+    }
+    if (url.pathname.endsWith('/albums.json')) {
+      return Response.json({ feed: { results: [{ id: '601', name: 'New Album', artistName: 'Artist' }] } });
+    }
+    assert.equal(url.pathname, '/lookup');
+    return Response.json({ results: [502, 501].map((trackId) => ({
+      wrapperType: 'track',
+      kind: 'song',
+      trackId,
+      artistId: 7,
+      artistName: 'Artist',
+      trackName: trackId === 501 ? 'First' : 'Second',
+      trackTimeMillis: 180_000,
+      previewUrl: 'https://example.test/preview',
+    })) });
+  });
+
+  const songs = await request('GET', '/catalog/charts/trending?country=gb', 200);
+  const albums = await request('GET', '/catalog/charts/new-releases?country=gb', 200);
+  assert.deepEqual(songs.data.map(({ id }) => id), ['501', '502']);
+  assert.deepEqual(albums.data.map(({ id }) => id), ['601']);
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].searchParams.get('id'), '501,502');
+  assert.equal(requests[1].searchParams.get('country'), 'gb');
+});
+
+test('caches successful track details and distinguishes upstream failures from missing tracks', async (t) => {
+  const lookup = t.mock.method(globalThis, 'fetch', async (input) => {
+    const id = new URL(input).searchParams.get('id');
+    if (id === '701') return new Response(null, { status: 503 });
+    if (id === '702') return Response.json({ results: [] });
+    return Response.json({ results: [{
+      wrapperType: 'track',
+      kind: 'song',
+      trackId: 703,
+      trackName: 'Track detail',
+      artistId: 7,
+      artistName: 'Artist',
+      collectionId: 8,
+    }] });
+  });
+
+  const unavailable = await request('GET', '/catalog/tracks/701', 503);
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store');
+  await request('GET', '/catalog/tracks/702', 404);
+  await request('GET', '/catalog/tracks/invalid', 400);
+
+  const detail = await request('GET', '/catalog/tracks/703', 200);
+  assert.equal(detail.data.albumId, '8');
+  assert.equal(detail.headers.get('Vercel-Cache-Tag'), 'catalog-tracks,track-703');
+  await request('GET', '/catalog/tracks/703', 200);
+  assert.equal(lookup.mock.callCount(), 3);
+});
