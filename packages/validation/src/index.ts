@@ -33,6 +33,10 @@ export const albumIdSchema = z.object({
   id: z.string().trim().max(20).regex(/^\d+$/, 'album id must be numeric'),
 });
 
+export const trackIdSchema = z.object({
+  id: z.string().trim().max(20).regex(/^\d+$/, 'track id must be numeric'),
+});
+
 export const paginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).optional().default(20),
 });

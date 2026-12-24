@@ -10,9 +10,10 @@ interface Props {
   trackId?: string;
   size?: number;
   ring?: boolean;
+  priority?: boolean;
 }
 
-const { src, alt, trackId, size = 160, ring = true } = Astro.props;
+const { src, alt, trackId, size = 160, ring = true, priority = false } = Astro.props;
 ---
 
 <div
@@ -31,7 +32,15 @@ const { src, alt, trackId, size = 160, ring = true } = Astro.props;
       </svg>
     )
   }
-  <img class="vinyl__art" src={src} alt={alt} loading="lazy" width={size} height={size} />
+  <img
+    class="vinyl__art"
+    src={src || '/logo-mark.svg'}
+    alt={alt}
+    loading={priority ? 'eager' : 'lazy'}
+    fetchpriority={priority ? 'high' : undefined}
+    width={size}
+    height={size}
+  />
 </div>
 
 <style>

@@ -50,7 +50,7 @@ const artistHref = album.artistId
   <TopBar eyebrow="Album" title={album.title} backHref={albumBackHref} backLabel={albumBackLabel} />
 
   <section class="album-hero">
-    <VinylArt src={album.coverUrl || '/logo-mark.svg'} alt={`${album.title} artwork`} size={150} ring={false} />
+    <VinylArt src={album.coverUrl} alt={`${album.title} artwork`} size={150} ring={false} priority />
     <div>
       {
         artistHref ? (

@@ -73,6 +73,7 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       ),
     trending: () => request<Track[]>('/catalog/charts/trending'),
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
+    track: (id: string) => request<Track>(`/catalog/tracks/${encodeURIComponent(id)}`),
     genre: (slug: string) => request<{
       genre: { slug: string; label: string };
       tracks: Track[];

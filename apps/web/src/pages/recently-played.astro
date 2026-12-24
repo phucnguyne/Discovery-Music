@@ -2,6 +2,8 @@
 import Layout from '../layouts/Layout.astro';
 import TopBar from '../components/TopBar.astro';
 import RecentlyPlayedList from '../components/react/RecentlyPlayedList';
+
+export const prerender = true;
 ---
 
 <Layout title="Recently played" description="Listen again to your recently played music." noindex>
