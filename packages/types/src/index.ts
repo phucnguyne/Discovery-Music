@@ -40,9 +40,41 @@ export interface Track {
   durationMs?: number;
   genre?: string;
   releaseDate?: string;
+  viewUrl?: string;
   /** 30s clip URL. Optional — some catalog entries have none. */
   previewUrl?: string;
 }
+
+export { APPLE_MUSIC_STOREFRONTS } from './apple-music-storefronts.js';
+
+export const MUSIC_CHART_KINDS = ['songs', 'albums', 'artists'] as const;
+export const MUSIC_CHART_LIMIT = 100;
+export const MUSIC_CHART_PAGE_SIZE = 20;
+export type MusicChartKind = typeof MUSIC_CHART_KINDS[number];
+
+export interface ChartArtist {
+  key: string;
+  artistId: string;
+  name: string;
+  artwork: string;
+  chartSongs: number;
+}
+
+interface ChartItems {
+  songs: Track;
+  albums: Album;
+  artists: ChartArtist;
+}
+
+export type MusicChartPage = {
+  [Kind in MusicChartKind]: {
+    kind: Kind;
+    items: ChartItems[Kind][];
+    offset: number;
+    total: number;
+    nextOffset: number | null;
+  }
+}[MusicChartKind];
 
 export const GENRE_PERIODS = ['week', 'month', 'all'] as const;
 export type GenrePeriod = typeof GENRE_PERIODS[number];

@@ -1,0 +1,21 @@
+---
+import ChartEntries from '../../components/ChartEntries.astro';
+import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
+import { chartViewFromParams } from '../../lib/chart-view';
+
+export const partial = true;
+export const prerender = false;
+
+const { kind, country, offset } = chartViewFromParams(Astro.url.searchParams);
+if (kind === 'favorites') return new Response(null, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+
+let page;
+try {
+  page = await api.musicChart(kind, country, offset);
+  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', `charts-trending-${country}`]);
+} catch {
+  return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+}
+---
+<ChartEntries page={page} country={country} />

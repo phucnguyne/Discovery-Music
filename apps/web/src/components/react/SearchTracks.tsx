@@ -11,6 +11,7 @@ type Props = {
   eyebrow?: string;
   seeAllHref?: string;
   artistSort?: ArtistTrackSort;
+  artistCountry?: string;
   genrePeriod?: GenrePeriod;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
@@ -22,6 +23,7 @@ export default function SearchTracks({
   query,
   artistId,
   artistSort,
+  artistCountry,
   genreSlug,
   genrePeriod,
   initialTracks,
@@ -43,7 +45,7 @@ export default function SearchTracks({
       const page = genreSlug
         ? await api.genreTracks(genreSlug, offset, genrePeriod)
         : artistId
-          ? await api.artistTracks(artistId, offset, artistSort)
+          ? await api.artistTracks(artistId, offset, artistSort, artistCountry)
           : await api.searchTracks(query ?? '', offset);
       setTracks((current) => {
         const ids = new Set(current.map(({ id }) => id));

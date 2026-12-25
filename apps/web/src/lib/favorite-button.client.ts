@@ -7,19 +7,23 @@ import { MusicApiError } from '@music/api-client';
 // the initial load too), since each navigation renders a fresh batch of
 // [data-favorite-button] elements that haven't been checked yet — one
 // request covers every track visible on the page instead of one per track.
-document.addEventListener('astro:page-load', () => {
-  const buttons = document.querySelectorAll<HTMLButtonElement>('[data-favorite-button]');
-  const trackIds = [...new Set([...buttons].map((b) => b.dataset.trackId).filter((id): id is string => Boolean(id)))];
+export function syncFavoriteButtons(buttons: Iterable<HTMLButtonElement>) {
+  const elements = [...buttons];
+  const trackIds = [...new Set(elements.map((b) => b.dataset.trackId).filter((id): id is string => Boolean(id)))];
   if (trackIds.length === 0) return;
 
   api.checkFavorites(trackIds).then((favoritedIds) => {
     const favoritedSet = new Set(favoritedIds);
-    buttons.forEach((btn) => {
+    elements.forEach((btn) => {
       if (btn.dataset.trackId && favoritedSet.has(btn.dataset.trackId)) {
         btn.setAttribute('aria-pressed', 'true');
       }
     });
   });
+}
+
+document.addEventListener('astro:page-load', () => {
+  syncFavoriteButtons(document.querySelectorAll<HTMLButtonElement>('[data-favorite-button]'));
 });
 
 // Delegated click handler — survives navigations the same way the play

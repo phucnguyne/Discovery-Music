@@ -10,10 +10,12 @@ import { api } from '../../lib/api';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 import { ARTIST_TRACK_SORTS, type ArtistTrackSort } from '@music/types';
+import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
 
 const { id } = Astro.params;
+const country = readStorefront(Astro.url.searchParams.get('country'));
 if (!id) return Astro.redirect('/404');
 
 const sortLabels: Record<ArtistTrackSort, string> = {
@@ -27,7 +29,7 @@ const sort = ARTIST_TRACK_SORTS.find((value) => value === requestedSort) ?? 'pop
 
 let profile: Awaited<ReturnType<typeof api.artist>> | null = null;
 try {
-  profile = await api.artist(id, sort);
+  profile = await api.artist(id, sort, country);
 } catch (err) {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
@@ -48,7 +50,7 @@ const searchQuery = Astro.url.searchParams.get('from') === 'search'
   : undefined;
 const artistBackHref = searchQuery ? `/search?q=${encodeURIComponent(searchQuery)}` : undefined;
 const albumHref = (albumId: string) =>
-  `/album/${albumId}?from=artist${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`;
+  withStorefront(`/album/${albumId}?from=artist${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`, country);
 ---
 
 <Layout
@@ -72,6 +74,7 @@ const albumHref = (albumId: string) =>
 
   <form class="artist-sort" action={Astro.url.pathname} method="get">
     {searchQuery && <><input type="hidden" name="from" value="search" /><input type="hidden" name="q" value={searchQuery} /></>}
+    {country && <input type="hidden" name="country" value={country} />}
     <label for="artist-track-sort">Sort tracks</label>
     <select id="artist-track-sort" name="sort" data-artist-sort>
       {ARTIST_TRACK_SORTS.map((value) => <option value={value} selected={value === sort}>{sortLabels[value]}</option>)}
@@ -85,6 +88,7 @@ const albumHref = (albumId: string) =>
         client:load
         artistId={artist.id}
         artistSort={sort}
+        artistCountry={country}
         heading={sort === 'popular' ? 'Most played on Discovery Music' : 'Tracks'}
         initialTracks={topTracks}
         hasMore={hasMoreTopTracks}

@@ -1,0 +1,97 @@
+---
+import type { FavoriteChartTrack, MusicChartPage } from '@music/types';
+import AlbumCard from './AlbumCard.astro';
+import TrackRow from './TrackRow.astro';
+import { thumbSrc } from '../lib/format';
+import { withStorefront } from '../lib/storefront';
+
+interface Props {
+  page: MusicChartPage | { kind: 'favorites'; items: FavoriteChartTrack[]; offset: 0; total: number; nextOffset: null };
+  country?: string;
+}
+
+const { page, country } = Astro.props;
+const isTracks = page.kind === 'songs' || page.kind === 'favorites';
+---
+
+<ol
+  class:list={['chart-entries', isTracks ? 'track-list' : 'grid-cards']}
+  start={page.offset + 1}
+  data-chart-list
+  data-next-offset={page.nextOffset ?? undefined}
+  data-total={page.total}
+>
+  {page.kind === 'songs' || page.kind === 'favorites' ? page.items.map((track, index) => (
+    <li data-chart-entry={track.id}>
+      <TrackRow
+        index={page.offset + index + 1}
+        title={track.title}
+        artist={track.artistName}
+        artistId={track.artistId}
+        genre={track.genre}
+        album={track.albumTitle}
+        artwork={track.coverUrl}
+        trackId={track.id}
+        trackHref={!track.artistId && track.viewUrl?.startsWith('https://music.apple.com/') ? track.viewUrl : undefined}
+        previewUrl={track.previewUrl}
+        durationMs={track.durationMs}
+        favoriteCount={page.kind === 'favorites' ? page.items[index]?.favoriteCount : undefined}
+        country={country}
+      />
+    </li>
+  )) : page.kind === 'albums' ? page.items.map((album, index) => (
+    <li class="chart-card" data-chart-entry={album.id}>
+      <span class="chart-card__rank" aria-hidden="true">#{page.offset + index + 1}</span>
+      <AlbumCard
+        title={album.title}
+        subtitle={album.artistName}
+        artwork={album.coverUrl}
+        href={withStorefront(`/album/${encodeURIComponent(album.id)}`, country)}
+        country={country}
+      />
+    </li>
+  )) : page.items.map((artist, index) => (
+    <li class="chart-card" data-chart-entry={artist.key}>
+      <span class="chart-card__rank" aria-hidden="true">#{page.offset + index + 1}</span>
+      <a
+        class="chart-artist"
+        href={withStorefront(artist.artistId ? `/artist/${encodeURIComponent(artist.artistId)}` : `/artist/resolve?name=${encodeURIComponent(artist.name)}`, country)}
+      >
+        <img src={thumbSrc(artist.artwork || '/logo-mark.svg', 400)} alt="" width="200" height="200" loading="lazy" decoding="async" />
+        <span class="chart-artist__name">{artist.name}</span>
+        <span class="chart-artist__count">{artist.chartSongs} {artist.chartSongs === 1 ? 'song' : 'songs'} in the Top 100</span>
+      </a>
+    </li>
+  ))}
+</ol>
+
+<style>
+  .chart-entries { list-style: none; padding: 0; margin: 0; }
+  .track-list { display: grid; gap: 2px; }
+  .chart-card { position: relative; min-width: 0; }
+  .chart-card__rank {
+    position: absolute;
+    inset: 9px auto auto 9px;
+    z-index: 2;
+    border-radius: var(--radius-s);
+    padding: 4px 7px;
+    background: rgb(13 14 20 / 88%);
+    color: #fff;
+    font: 0.77rem var(--font-mono);
+    pointer-events: none;
+  }
+
+  .chart-artist { display: grid; gap: 5px; }
+  .chart-artist img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: var(--radius-m);
+    background: var(--ink-raised);
+  }
+
+  .chart-artist__name { margin-top: 4px; font-weight: 600; }
+  .chart-artist__count { color: var(--ash); font-size: 0.8rem; }
+  .chart-artist:hover .chart-artist__name { color: var(--amber); }
+</style>

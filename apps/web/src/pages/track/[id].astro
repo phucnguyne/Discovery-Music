@@ -8,16 +8,18 @@ import VinylArt from '../../components/VinylArt.astro';
 import { api } from '../../lib/api';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { formatDuration, releaseYear } from '../../lib/format';
+import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
 
 const { id } = Astro.params;
+const country = readStorefront(Astro.url.searchParams.get('country'));
 let track: Track | null = null;
 let unavailable = false;
 
 if (id) {
   try {
-    track = await api.track(id);
+    track = await api.track(id, country);
   } catch (error) {
     unavailable = !(error instanceof MusicApiError && (error.status === 400 || error.status === 404));
   }
@@ -31,7 +33,7 @@ if (track) {
 }
 
 const title = track?.title ?? (unavailable ? 'Track temporarily unavailable' : 'Track not found');
-const albumHref = track?.albumId ? `/album/${encodeURIComponent(track.albumId)}` : undefined;
+const albumHref = track?.albumId ? withStorefront(`/album/${encodeURIComponent(track.albumId)}`, country) : undefined;
 const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durationMs && formatDuration(track.durationMs)].filter(Boolean) : [];
 ---
 
@@ -42,7 +44,7 @@ const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durati
     <section class="track-detail">
       <VinylArt src={track.coverUrl} alt={`${track.title} artwork`} size={150} ring={false} priority />
       <div>
-        <div class="track-detail__artist"><ArtistCredits name={track.artistName} artistId={track.artistId} /></div>
+        <div class="track-detail__artist"><ArtistCredits name={track.artistName} artistId={track.artistId} country={country} /></div>
         {track.albumTitle && (
           <p>{albumHref ? <a href={albumHref}>{track.albumTitle}</a> : track.albumTitle}</p>
         )}

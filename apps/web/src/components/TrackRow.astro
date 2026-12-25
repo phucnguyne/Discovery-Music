@@ -1,6 +1,7 @@
 ---
 import { getDisplayArtists } from '../lib/artist-display';
 import { formatDuration, thumbSrc } from '../lib/format';
+import { withStorefront } from '../lib/storefront';
 
 interface Props {
   index?: number;
@@ -11,21 +12,23 @@ interface Props {
   album?: string;
   artwork: string;
   trackId: string;
+  trackHref?: string;
+  country?: string;
   previewUrl?: string;
   durationMs?: number;
   favoriteCount?: number;
 }
 
-const { index, title, artist, artistId, genre, album, artwork, trackId, previewUrl, durationMs, favoriteCount } = Astro.props;
+const { index, title, artist, artistId, genre, album, artwork, trackId, trackHref, country, previewUrl, durationMs, favoriteCount } = Astro.props;
 const playable = Boolean(previewUrl);
-const displayArtists = getDisplayArtists(artist, artistId);
+const displayArtists = getDisplayArtists(artist, artistId, country);
 ---
 
 <div class="track-row" data-vinyl data-track-id={trackId}>
   {typeof index === 'number' && <span class="track-row__index">{String(index).padStart(2, '0')}</span>}
   <img class="track-row__art" src={thumbSrc(artwork)} alt="" loading="lazy" width="44" height="44" />
   <div class="track-row__meta">
-    <p class="track-row__title"><a href={`/track/${encodeURIComponent(trackId)}`}>{title}</a></p>
+    <p class="track-row__title"><a href={trackHref ?? withStorefront(`/track/${encodeURIComponent(trackId)}`, country)}>{title}</a></p>
     <span class="track-row__artist">
       {displayArtists.map((displayArtist, artistIndex) => (
         <>

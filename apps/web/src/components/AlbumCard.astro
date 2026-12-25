@@ -7,6 +7,7 @@ interface Props {
   subtitle: string;
   artwork: string;
   artistId?: string;
+  country?: string;
   href?: string;
   /** Present only for playable tracks; their title and play button start playback. */
   playable?: {
@@ -20,7 +21,7 @@ interface Props {
   };
 }
 
-const { title, subtitle, artwork, artistId, href, playable } = Astro.props;
+const { title, subtitle, artwork, artistId, country, href, playable } = Astro.props;
 const cardId = `card-${Math.random().toString(36).slice(2, 9)}`;
 const isExternal = href?.startsWith('http');
 ---
@@ -87,7 +88,7 @@ const isExternal = href?.startsWith('http');
       )
     }
     <div class="album-card__subtitle">
-      <ArtistCredits name={subtitle} artistId={playable?.artistId ?? artistId} />
+      <ArtistCredits name={subtitle} artistId={playable?.artistId ?? artistId} country={country} />
     </div>
   </div>
 </article>

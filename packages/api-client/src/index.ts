@@ -10,6 +10,8 @@ import type {
   ArtistProfile,
   ArtistTrackSort,
   FavoriteChartTrack,
+  MusicChartKind,
+  MusicChartPage,
   Genre,
   GenrePeriod,
   GenreTrackPage,
@@ -38,6 +40,12 @@ export class MusicApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+function withStorefront(path: string, country?: string) {
+  if (!country) return path;
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}country=${encodeURIComponent(country)}`;
 }
 
 export function createMusicApiClient(options: MusicApiClientOptions = {}) {
@@ -84,9 +92,11 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       ),
     trending: (order?: 'chart') =>
       request<Track[]>(order === 'chart' ? '/catalog/charts/trending?order=chart' : '/catalog/charts/trending'),
+    musicChart: (kind: MusicChartKind, country: string, offset = 0) =>
+      request<MusicChartPage>(`/catalog/charts/rankings?${new URLSearchParams({ kind, country, offset: String(offset) })}`, { credentials: 'omit' }),
     favoriteChart: () => request<FavoriteChartTrack[]>('/catalog/charts/favorites'),
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
-    track: (id: string) => request<Track>(`/catalog/tracks/${encodeURIComponent(id)}`),
+    track: (id: string, country?: string) => request<Track>(withStorefront(`/catalog/tracks/${encodeURIComponent(id)}`, country)),
     genres: () => request<Genre[]>('/catalog/genres'),
     featuredGenres: () => request<Genre[]>('/catalog/genres/featured', { credentials: 'omit' }),
     genre: (slug: string, period: GenrePeriod = DEFAULT_GENRE_PERIOD) =>
@@ -97,15 +107,16 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       request<GenreTrackPage>(
         `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}&period=${period}`,
       ),
-    artist: (id: string, sort: ArtistTrackSort = 'popular') =>
-      request<ArtistProfile>(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`),
-    resolveArtist: (name: string) =>
-      request<Artist>(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`),
-    artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular') =>
+    artist: (id: string, sort: ArtistTrackSort = 'popular', country?: string) =>
+      request<ArtistProfile>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`, country)),
+    resolveArtist: (name: string, country?: string) =>
+      request<Artist>(withStorefront(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`, country)),
+    artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular', country?: string) =>
       request<{ tracks: Track[]; hasMore: boolean }>(
-        `/catalog/artists/${encodeURIComponent(id)}/tracks?offset=${offset}&sort=${sort}`,
+        withStorefront(`/catalog/artists/${encodeURIComponent(id)}/tracks?offset=${offset}&sort=${sort}`, country),
       ),
-    album: (id: string) => request<{ album: Album; tracks: Track[] }>(`/catalog/albums/${encodeURIComponent(id)}`),
+    album: (id: string, country?: string) =>
+      request<{ album: Album; tracks: Track[] }>(withStorefront(`/catalog/albums/${encodeURIComponent(id)}`, country)),
 
     signup: (input: { email: string; password: string; displayName: string }) =>
       request<User>('/auth/signup', { method: 'POST', body: JSON.stringify(input) }),

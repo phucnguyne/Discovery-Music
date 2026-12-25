@@ -5,14 +5,12 @@
 // they only see @music/types shapes coming back from apps/api. Swapping
 // or adding a provider (Spotify, etc.) means editing this file, not every
 // app that consumes music data.
-import type { Album, Artist, Track } from '@music/types';
+import { MUSIC_CHART_LIMIT, type Album, type Artist, type Track } from '@music/types';
 
 const GENRES_URL = 'https://itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34';
 const SEARCH_URL = 'https://itunes.apple.com/search';
 const LOOKUP_URL = 'https://itunes.apple.com/lookup';
-// Real Apple-curated charts, separate service from the Search API above.
-// NOTE: this feed does NOT include artistId, only artistName — so charted
-// items can't deep-link to an artist profile the way search results can.
+// This chart feed supplies rank, credited artist, and artwork. Track lookup adds artist IDs and preview metadata.
 const CHARTS_BASE_URL = 'https://rss.marketingtools.apple.com/api/v2';
 
 interface RawTrack {
@@ -26,6 +24,7 @@ interface RawTrack {
   collectionName?: string;
   artworkUrl100?: string;
   previewUrl?: string;
+  trackViewUrl?: string;
   trackTimeMillis?: number;
   primaryGenreName?: string;
   releaseDate?: string;
@@ -122,6 +121,7 @@ function toTrack(t: RawTrack): Track {
     genre: t.primaryGenreName,
     releaseDate: t.releaseDate,
     previewUrl: t.previewUrl,
+    viewUrl: t.trackViewUrl,
   };
 }
 
@@ -160,6 +160,7 @@ function chartSongToTrack(s: RawChartSong): Track {
     coverUrl: artworkSrc(s.artworkUrl100, 600),
     genre: s.genres?.[0]?.name,
     releaseDate: s.releaseDate,
+    viewUrl: s.url,
   };
 }
 
@@ -176,8 +177,8 @@ function chartAlbumToAlbum(a: RawChartAlbum): Album {
   };
 }
 
-async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArtist', limit: number): Promise<T[] | null> {
-  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=${entity}&limit=${limit}`;
+async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArtist', limit: number, country?: string): Promise<T[] | null> {
+  const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=${entity}&limit=${limit}${country ? `&country=${country}` : ''}`;
   const data = await safeFetchJSON<{ results: T[] }>(url);
   return Array.isArray(data?.results) ? data.results : null;
 }
@@ -236,27 +237,27 @@ export async function searchAlbums(term: string, limit = 12): Promise<Album[] | 
   return results?.filter((r) => r.wrapperType === 'collection').map(toAlbum) ?? null;
 }
 
-export async function searchArtists(term: string, limit = 8): Promise<Artist[] | null> {
-  const results = await searchMusic<RawArtist>(term, 'musicArtist', limit);
+export async function searchArtists(term: string, limit = 8, country?: string): Promise<Artist[] | null> {
+  const results = await searchMusic<RawArtist>(term, 'musicArtist', limit, country);
   return results?.filter((r) => r.wrapperType === 'artist').map(toArtist) ?? null;
 }
 
-export async function lookupArtist(artistId: string): Promise<Artist | null | undefined> {
-  const url = `${LOOKUP_URL}?id=${artistId}&entity=musicArtist`;
+export async function lookupArtist(artistId: string, country = 'us'): Promise<Artist | null | undefined> {
+  const url = `${LOOKUP_URL}?id=${artistId}&entity=musicArtist&country=${country}`;
   const data = await safeFetchJSON<{ results: RawArtist[] }>(url);
   if (!Array.isArray(data?.results)) return null;
   const found = data.results.find((r) => r.wrapperType === 'artist');
   return found ? toArtist(found) : undefined;
 }
 
-export async function lookupArtistAlbums(artistId: string, limit = 200): Promise<Album[] | null> {
-  const url = `${LOOKUP_URL}?id=${artistId}&entity=album&limit=${limit}`;
+export async function lookupArtistAlbums(artistId: string, limit = 200, country = 'us'): Promise<Album[] | null> {
+  const url = `${LOOKUP_URL}?id=${artistId}&entity=album&limit=${limit}&country=${country}`;
   const data = await safeFetchJSON<{ results: (RawAlbum | RawArtist)[] }>(url);
   return Array.isArray(data?.results) ? data.results.filter((r) => r.wrapperType === 'collection').map(toAlbum) : null;
 }
 
-export async function lookupArtistSongs(artistId: string): Promise<Track[] | null> {
-  const url = `${LOOKUP_URL}?id=${artistId}&entity=song&limit=${MAX_SEARCH_TRACKS}&sort=recent`;
+export async function lookupArtistSongs(artistId: string, country = 'us'): Promise<Track[] | null> {
+  const url = `${LOOKUP_URL}?id=${artistId}&entity=song&limit=${MAX_SEARCH_TRACKS}&sort=recent&country=${country}`;
   const data = await safeFetchJSON<{ results: (RawTrack | RawArtist)[] }>(url);
   if (!Array.isArray(data?.results)) return null;
   const tracks = data.results.filter((result) => result.wrapperType === 'track').map(toTrack);
@@ -282,36 +283,23 @@ export async function lookupTracks(ids: string[], country = 'us'): Promise<Track
     : null;
 }
 
-export async function fetchTopSongs(country = 'us'): Promise<Track[] | null> {
-  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/20/songs.json`;
+export async function fetchTopSongs(country: string): Promise<Track[] | null> {
+  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/${MUSIC_CHART_LIMIT}/songs.json`;
   const data = await safeFetchJSON<ChartFeedResponse<RawChartSong>>(url);
-  if (!Array.isArray(data?.feed?.results)) return null;
-
-  const chart = data.feed.results.map(chartSongToTrack);
-  if (chart.length === 0) return [];
-
-  const details = await lookupTracks(chart.map((track) => track.id), country);
-  if (!details) return null;
-
-  const tracksById = new Map(details.map((track) => [track.id, track]));
-  return chart.map((track) => tracksById.get(track.id) ?? track);
+  return Array.isArray(data?.feed?.results) ? data.feed.results.map(chartSongToTrack) : null;
 }
 
-export async function fetchTopAlbums(country = 'us', limit = 10): Promise<Album[] | null> {
-  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/50/albums.json`;
+export async function fetchTopAlbums(country: string): Promise<Album[] | null> {
+  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/${MUSIC_CHART_LIMIT}/albums.json`;
   const data = await safeFetchJSON<ChartFeedResponse<RawChartAlbum>>(url);
-  if (!Array.isArray(data?.feed?.results)) return null;
-  return data.feed.results
-    .map(chartAlbumToAlbum)
-    .sort((a, b) => (Date.parse(b.releaseDate ?? '') || 0) - (Date.parse(a.releaseDate ?? '') || 0))
-    .slice(0, limit);
+  return Array.isArray(data?.feed?.results) ? data.feed.results.map(chartAlbumToAlbum) : null;
 }
 
 // Lookup by collectionId with entity=song returns the album's own record
 // (wrapperType 'collection') *plus* every track on it in one response —
 // this is what powers the album detail page's tracklist.
-export async function lookupAlbum(albumId: string, limit = 25): Promise<{ album: Album; tracks: Track[] } | null> {
-  const url = `${LOOKUP_URL}?id=${albumId}&entity=song&limit=${limit}`;
+export async function lookupAlbum(albumId: string, limit = 25, country = 'us'): Promise<{ album: Album; tracks: Track[] } | null> {
+  const url = `${LOOKUP_URL}?id=${albumId}&entity=song&limit=${limit}&country=${country}`;
   const data = await safeFetchJSON<{ results: (RawAlbum | RawTrack)[] }>(url);
   const results = data?.results ?? [];
   const albumRaw = results.find((r): r is RawAlbum => r.wrapperType === 'collection');
