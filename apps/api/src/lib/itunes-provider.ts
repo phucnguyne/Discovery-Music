@@ -49,6 +49,7 @@ interface RawArtist {
   artistName: string;
   primaryGenreName?: string;
   artistViewUrl?: string;
+  artistLinkUrl?: string;
 }
 
 // Shape of items inside rss.marketingtools.apple.com's `feed.results[]`.
@@ -144,7 +145,7 @@ function toArtist(a: RawArtist): Artist {
     id: String(a.artistId),
     name: a.artistName,
     genre: a.primaryGenreName,
-    profileUrl: a.artistViewUrl,
+    profileUrl: a.artistLinkUrl ?? a.artistViewUrl,
   };
 }
 

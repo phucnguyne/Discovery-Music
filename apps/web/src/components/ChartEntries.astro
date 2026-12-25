@@ -1,17 +1,17 @@
 ---
-import type { FavoriteChartTrack, MusicChartPage } from '@music/types';
+import type { MusicChartPage } from '@music/types';
 import AlbumCard from './AlbumCard.astro';
 import TrackRow from './TrackRow.astro';
 import { thumbSrc } from '../lib/format';
 import { withStorefront } from '../lib/storefront';
 
 interface Props {
-  page: MusicChartPage | { kind: 'favorites'; items: FavoriteChartTrack[]; offset: 0; total: number; nextOffset: null };
+  page: MusicChartPage;
   country?: string;
 }
 
 const { page, country } = Astro.props;
-const isTracks = page.kind === 'songs' || page.kind === 'favorites';
+const isTracks = page.kind === 'songs';
 ---
 
 <ol
@@ -21,7 +21,7 @@ const isTracks = page.kind === 'songs' || page.kind === 'favorites';
   data-next-offset={page.nextOffset ?? undefined}
   data-total={page.total}
 >
-  {page.kind === 'songs' || page.kind === 'favorites' ? page.items.map((track, index) => (
+  {page.kind === 'songs' ? page.items.map((track, index) => (
     <li data-chart-entry={track.id}>
       <TrackRow
         index={page.offset + index + 1}
@@ -35,7 +35,6 @@ const isTracks = page.kind === 'songs' || page.kind === 'favorites';
         trackHref={!track.artistId && track.viewUrl?.startsWith('https://music.apple.com/') ? track.viewUrl : undefined}
         previewUrl={track.previewUrl}
         durationMs={track.durationMs}
-        favoriteCount={page.kind === 'favorites' ? page.items[index]?.favoriteCount : undefined}
         country={country}
       />
     </li>

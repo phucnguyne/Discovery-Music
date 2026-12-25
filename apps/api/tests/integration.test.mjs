@@ -359,7 +359,7 @@ test('lists Apple genres and paginates beyond the previous two-hundred-song limi
   assert.equal(page.data.hasMore, true);
 });
 
-test('ranks artist songs by real plays and charts by unique favorites', async (t) => {
+test('uses Apple Music artist ranking for popular sort and keeps favorites counted per account', async (t) => {
   const older = { ...track, trackId: '901', artistId: '90' };
   const newer = { ...track, trackId: '902', artistId: '90' };
   const first = await signIn('rank-one@example.test');
@@ -375,18 +375,54 @@ test('ranks artist songs by real plays and charts by unique favorites', async (t
     trackName: index ? 'A New Song' : 'Z Old Song', artistId: 90, artistName: 'Artist',
     releaseDate: index ? '2025-01-01T00:00:00Z' : '2015-01-01T00:00:00Z',
   }));
-  const lookup = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: songs }));
+  const topIds = ['902', '901', ...Array.from({ length: 10 }, (_, index) => String(910 + index))];
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    requested.push(url);
+    if (url.origin === 'https://music.apple.com') {
+      if (url.pathname === '/us/artist/artist/90/top-songs') return new Response('unavailable', { status: 503 });
+      assert.equal(url.pathname, '/vn/artist/artist/90/top-songs');
+      const items = topIds.map((id) => ({
+        title: `Ranked song ${id}`,
+        contentDescriptor: { kind: 'song', identifiers: { storeAdamID: id } },
+      }));
+      const payload = { data: [{ data: { sections: [{ id: '90 - top-songs', items }] } }] };
+      return new Response(`<script type="application/json" id="serialized-server-data">${JSON.stringify(payload)}</script>`);
+    }
+    if (url.searchParams.get('entity') === 'musicArtist') {
+      return Response.json({ results: [{
+        wrapperType: 'artist', artistId: 90, artistName: 'Artist',
+        artistLinkUrl: 'https://music.apple.com/us/artist/artist/90?uo=4',
+      }] });
+    }
+    if (url.searchParams.get('entity') === 'album') return Response.json({ results: [] });
+    return Response.json({ results: songs });
+  });
 
-  const popular = await request('GET', '/catalog/artists/90/tracks', 200);
-  const recent = await request('GET', '/catalog/artists/90/tracks?sort=recent', 200);
-  const oldest = await request('GET', '/catalog/artists/90/tracks?sort=oldest', 200);
-  const title = await request('GET', '/catalog/artists/90/tracks?sort=title', 200);
-  assert.deepEqual(popular.data.tracks.map(({ id }) => id), ['901', '902']);
+  const profile = await request('GET', '/catalog/artists/90?country=vn', 200);
+  const popular = await request('GET', '/catalog/artists/90/tracks?country=vn', 200);
+  const more = await request('GET', '/catalog/artists/90/tracks?country=vn&offset=10', 200);
+  const recent = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=recent', 200);
+  const oldest = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=oldest', 200);
+  const title = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=title', 200);
+  assert.deepEqual(profile.data.topTracks.map(({ id }) => id), topIds.slice(0, 10));
+  assert.deepEqual(popular.data.tracks.map(({ id }) => id), topIds.slice(0, 10));
+  assert.deepEqual(more.data.tracks.map(({ id }) => id), topIds.slice(10));
+  assert.equal(popular.data.hasMore, true);
+  assert.equal(more.data.hasMore, false);
   assert.deepEqual(recent.data.tracks.map(({ id }) => id), ['902', '901']);
   assert.deepEqual(oldest.data.tracks.map(({ id }) => id), ['901', '902']);
   assert.deepEqual(title.data.tracks.map(({ id }) => id), ['902', '901']);
-  assert.equal(lookup.mock.callCount(), 1);
+  assert.equal(requested.filter((url) => url.origin === 'https://music.apple.com').length, 1);
+  assert.equal(requested.filter((url) => url.searchParams.get('entity') === 'musicArtist').length, 1);
   await request('GET', '/catalog/artists/90/tracks?sort=invalid', 400);
+
+  const unavailable = await request('GET', '/catalog/artists/90', 200);
+  assert.equal(unavailable.data.topTracksAvailable, false);
+  assert.deepEqual(unavailable.data.topTracks, []);
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store');
+  await request('GET', '/catalog/artists/90/tracks', 503);
 
   const chart = await request('GET', '/catalog/charts/favorites', 200);
   assert.deepEqual(chart.data.map(({ id, title, favoriteCount }) => [id, title, favoriteCount]), [

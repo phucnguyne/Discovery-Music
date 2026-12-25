@@ -19,7 +19,7 @@ const country = readStorefront(Astro.url.searchParams.get('country'));
 if (!id) return Astro.redirect('/404');
 
 const sortLabels: Record<ArtistTrackSort, string> = {
-  popular: 'Most played on Discovery Music',
+  popular: 'Most played on Apple Music',
   recent: 'Newest first',
   oldest: 'Oldest first',
   title: 'Title A–Z',
@@ -37,13 +37,12 @@ try {
   throw err;
 }
 
-const { artist, albums, topTracks, hasMoreTopTracks } = profile;
-setPublicCatalogCache(
-  Astro.response.headers,
-  sort === 'popular' ? 60 : 1800,
-  ['catalog-artists', `artist-${artist.id}`],
-  sort === 'popular' ? 120 : undefined,
-);
+const { artist, albums, topTracks, hasMoreTopTracks, topTracksAvailable = true } = profile;
+if (topTracksAvailable) {
+  setPublicCatalogCache(Astro.response.headers, sort === 'popular' ? 900 : 1800, ['catalog-artists', `artist-${artist.id}`]);
+} else {
+  Astro.response.headers.set('Cache-Control', 'no-store');
+}
 const featureArt = albums[0]?.coverUrl || '/favicon.svg';
 const searchQuery = Astro.url.searchParams.get('from') === 'search'
   ? Astro.url.searchParams.get('q')?.trim()
@@ -89,14 +88,16 @@ const albumHref = (albumId: string) =>
         artistId={artist.id}
         artistSort={sort}
         artistCountry={country}
-        heading={sort === 'popular' ? 'Most played on Discovery Music' : 'Tracks'}
+        heading={sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks'}
         initialTracks={topTracks}
         hasMore={hasMoreTopTracks}
       />
     ) : (
       <section class="section">
-        <SectionHeader title="Top tracks" />
-        <p class="empty-state">No tracks found for this artist.</p>
+        <SectionHeader title={sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks'} />
+        <p class="empty-state">
+          {topTracksAvailable ? 'No tracks found for this artist.' : 'Apple Music’s top songs are unavailable for this artist right now.'}
+        </p>
       </section>
     )
   }

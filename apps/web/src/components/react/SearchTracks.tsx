@@ -3,6 +3,7 @@ import type { ArtistTrackSort, GenrePeriod, GenreTrack, Track } from '@music/typ
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
+import { withStorefront } from '../../lib/storefront';
 
 type Props = {
   initialTracks: (Track & Partial<Pick<GenreTrack, 'playCount'>>)[];
@@ -82,7 +83,7 @@ export default function SearchTracks({
               height={44}
             />
             <div className="track-row__meta">
-              <p className="track-row__title"><a href={`/track/${encodeURIComponent(track.id)}`}>{track.title}</a></p>
+              <p className="track-row__title"><a href={withStorefront(`/track/${encodeURIComponent(track.id)}`, artistCountry)}>{track.title}</a></p>
               <ArtistNames className="track-row__artist" name={track.artistName} artistId={track.artistId} />
             </div>
             <div className="track-row__stat">
