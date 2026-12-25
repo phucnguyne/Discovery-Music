@@ -16,7 +16,7 @@ genres — with previews, favorites, playlists, and recommendations.**
 
 ### Live demo
 
-[Open the web app](https://discovery-music-web.vercel.app/) · [API health check](https://discovery-music-api.vercel.app/health)
+[Open the web app](https://discovery-music-web.vercel.app/) · [Live catalog API](https://discovery-music-api.vercel.app/catalog/charts/trending) · [API health check](https://discovery-music-api.vercel.app/health)
 
 The web app and Hono API are configured as separate Vercel projects. See
 [Deployment](#-deployment) for project roots, environment variables, and
@@ -270,6 +270,10 @@ pnpm build
 ---
 
 ## 📡 API Reference
+
+The production API base URL is `https://discovery-music-api.vercel.app`.
+Open [trending tracks](https://discovery-music-api.vercel.app/catalog/charts/trending)
+to see a live catalog response. `/health` checks whether the API is running.
 
 The API is served by `apps/api`. Routes return JSON using the shape
 `{ "ok": true, "data": ... }` for success and
