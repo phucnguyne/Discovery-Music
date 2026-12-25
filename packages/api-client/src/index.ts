@@ -11,6 +11,8 @@ import type {
   ArtistTrackSort,
   FavoriteChartTrack,
   Genre,
+  GenrePeriod,
+  GenreTrackPage,
   SearchSuggestions,
   ListeningEvent,
   RecentlyPlayedTrack,
@@ -23,6 +25,7 @@ import type {
   User,
 } from '@music/types';
 import { API_BASE_URL } from '@music/config';
+import { DEFAULT_GENRE_PERIOD } from '@music/types';
 
 export interface MusicApiClientOptions {
   baseUrl?: string;
@@ -84,17 +87,14 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
     track: (id: string) => request<Track>(`/catalog/tracks/${encodeURIComponent(id)}`),
     genres: () => request<Genre[]>('/catalog/genres'),
-    genre: (slug: string) => request<{
-      genre: { slug: string; label: string };
-      tracks: Track[];
-      hasMore: boolean;
-      albums: Album[];
-    }>(
-      `/catalog/genres/${encodeURIComponent(slug)}`,
-    ),
-    genreTracks: (slug: string, offset: number) =>
-      request<{ tracks: Track[]; hasMore: boolean }>(
-        `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}`,
+    featuredGenres: () => request<Genre[]>('/catalog/genres/featured', { credentials: 'omit' }),
+    genre: (slug: string, period: GenrePeriod = DEFAULT_GENRE_PERIOD) =>
+      request<GenreTrackPage & { genre: Genre; albums: Album[] }>(
+        `/catalog/genres/${encodeURIComponent(slug)}?period=${period}`,
+      ),
+    genreTracks: (slug: string, offset: number, period: GenrePeriod = DEFAULT_GENRE_PERIOD) =>
+      request<GenreTrackPage>(
+        `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}&period=${period}`,
       ),
     artist: (id: string, sort: ArtistTrackSort = 'popular') =>
       request<ArtistProfile>(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`),

@@ -1,16 +1,17 @@
 import { useState } from 'react';
-import type { ArtistTrackSort, Track } from '@music/types';
+import type { ArtistTrackSort, GenrePeriod, GenreTrack, Track } from '@music/types';
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
 
 type Props = {
-  initialTracks: Track[];
+  initialTracks: (Track & Partial<Pick<GenreTrack, 'playCount'>>)[];
   hasMore: boolean;
   heading?: string;
   eyebrow?: string;
   seeAllHref?: string;
   artistSort?: ArtistTrackSort;
+  genrePeriod?: GenrePeriod;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
@@ -22,6 +23,7 @@ export default function SearchTracks({
   artistId,
   artistSort,
   genreSlug,
+  genrePeriod,
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
@@ -39,7 +41,7 @@ export default function SearchTracks({
     setError(null);
     try {
       const page = genreSlug
-        ? await api.genreTracks(genreSlug, offset)
+        ? await api.genreTracks(genreSlug, offset, genrePeriod)
         : artistId
           ? await api.artistTracks(artistId, offset, artistSort)
           : await api.searchTracks(query ?? '', offset);
@@ -81,7 +83,12 @@ export default function SearchTracks({
               <p className="track-row__title"><a href={`/track/${encodeURIComponent(track.id)}`}>{track.title}</a></p>
               <ArtistNames className="track-row__artist" name={track.artistName} artistId={track.artistId} />
             </div>
-            <span className="track-row__duration">{formatDuration(track.durationMs)}</span>
+            <div className="track-row__stat">
+              <span className="track-row__duration">{formatDuration(track.durationMs)}</span>
+              {Boolean(track.playCount) && (
+                <span className="track-row__plays">{track.playCount?.toLocaleString('en')} {track.playCount === 1 ? 'play' : 'plays'}</span>
+              )}
+            </div>
 
             <button
               className="track-row__icon-btn"
@@ -185,6 +192,8 @@ export default function SearchTracks({
         .track-row.is-playing .track-row__title { color: var(--amber); }
         .track-row__index, .track-row__duration { color: var(--ash-dim); font-family: var(--font-mono); font-size: 0.78rem; }
         .track-row__index { text-align: right; }
+        .track-row__stat { display: grid; gap: 3px; justify-items: end; }
+        .track-row__plays { font: 0.75rem var(--font-mono); color: var(--amber); white-space: nowrap; }
         .track-row__art { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; }
         .track-row__meta { min-width: 0; }
         .track-row__title, .track-row__artist {
@@ -219,6 +228,8 @@ export default function SearchTracks({
         @media (max-width: 480px) {
           .track-row { grid-template-columns: 36px minmax(0, 1fr) 30px 30px 34px; gap: 8px; padding: 8px 10px; }
           .track-row__index, .track-row__duration { display: none; }
+          .track-row__stat { grid-column: 2; grid-row: 2; justify-items: start; }
+          .track-row__stat:not(:has(.track-row__plays)) { display: none; }
           .track-row__art { width: 36px; height: 36px; }
         }
       `}</style>

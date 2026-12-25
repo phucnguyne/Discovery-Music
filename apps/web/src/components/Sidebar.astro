@@ -1,5 +1,5 @@
 ---
-import { GENRES } from '@music/types';
+import FeaturedGenres from './FeaturedGenres.astro';
 
 const path = Astro.url.pathname;
 const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWith(href));
@@ -46,22 +46,8 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
         </li>
       </ul>
 
-      <p class="nav__label"><a href="/genre">Genres</a></p>
-      <ul class="nav__list nav__list--genres">
-        {
-          GENRES.map((g) => (
-            <li>
-              <a
-                href={`/genre/${g.slug}`}
-                class:list={{ 'is-active': isActive(`/genre/${g.slug}`) }}
-                aria-current={isActive(`/genre/${g.slug}`) ? 'page' : undefined}
-              >
-                <span>{g.label}</span>
-              </a>
-            </li>
-          ))
-        }
-      </ul>
+      <p class="nav__label"><a href="/genre">Featured genres</a></p>
+      <FeaturedGenres variant="sidebar" />
 
       <p class="nav__label">My music</p>
       <ul class="nav__list">
@@ -207,10 +193,6 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
     color: var(--sb-text);
     background: var(--sb-bg-raised);
     border-left-color: var(--amber);
-  }
-
-  .nav__list--genres a {
-    font-size: 0.86rem;
   }
 
   .sidebar__foot {

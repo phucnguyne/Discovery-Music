@@ -5,11 +5,25 @@ import { fetchMusicGenreNames } from './itunes-provider.js';
 
 export const GENRE_LIST_TTL_MS = 24 * 60 * 60 * 1000;
 
-const SLUG_ALIASES: Record<string, string> = {
+export const GENRE_SLUG_ALIASES: Record<string, string> = {
   'hip-hop-rap': 'hip-hop',
+  rap: 'hip-hop',
+  'hip-hop-rap-music': 'hip-hop',
   'r-b-soul': 'rnb',
+  'r-b': 'rnb',
+  'lo-fi': 'lofi',
+  'lo-fi-chill': 'lofi',
   'k-pop': 'kpop',
 };
+
+export function genreNameKey(label: string) {
+  return label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+}
+
+export function genreSlugForName(label: string) {
+  const slug = genreNameKey(label.normalize('NFKD').replace(/\p{M}/gu, ''));
+  return Object.hasOwn(GENRE_SLUG_ALIASES, slug) ? GENRE_SLUG_ALIASES[slug] : slug;
+}
 
 export async function listGenres(): Promise<{ genres: Genre[]; expanded: boolean }> {
   const appleNames = await cached('apple-music-genre-names', GENRE_LIST_TTL_MS, fetchMusicGenreNames);
@@ -17,9 +31,8 @@ export async function listGenres(): Promise<{ genres: Genre[]; expanded: boolean
 
   const genres = new Map(GENRES.map((genre) => [genre.slug, genre]));
   for (const label of appleNames) {
-    const slug = label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    if (!slug || genres.has(SLUG_ALIASES[slug] ?? slug)) continue;
+    const slug = genreSlugForName(label);
+    if (!slug || genres.has(slug)) continue;
     genres.set(slug, { slug, label });
   }
   return { genres: [...genres.values()], expanded: true };

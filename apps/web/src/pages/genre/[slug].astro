@@ -2,12 +2,13 @@
 import Layout from '../../layouts/Layout.astro';
 import TopBar from '../../components/TopBar.astro';
 import SectionHeader from '../../components/SectionHeader.astro';
+import FeaturedGenres from '../../components/FeaturedGenres.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import SearchTracks from '../../components/react/SearchTracks';
 import { api } from '../../lib/api';
 import { MusicApiError } from '@music/api-client';
 import { setPublicCatalogCache } from '../../lib/cache';
-import { GENRES } from '@music/types';
+import { DEFAULT_GENRE_PERIOD, GENRES, GENRE_PERIODS, type GenrePeriod } from '@music/types';
 
 export const prerender = false;
 
@@ -16,15 +17,25 @@ if (!slug) {
   return Astro.redirect('/404');
 }
 
+const periodLabels: Record<GenrePeriod, string> = { week: 'Past week', month: 'Past month', all: 'All time' };
+const requestedPeriod = Astro.url.searchParams.get('period');
+const period = GENRE_PERIODS.find((value) => value === requestedPeriod) ?? DEFAULT_GENRE_PERIOD;
+
 let label = GENRES.find((genre) => genre.slug === slug)?.label ?? slug.replaceAll('-', ' ');
 let tracks: Awaited<ReturnType<typeof api.genre>>['tracks'] = [];
 let hasMore = false;
 let albums: Awaited<ReturnType<typeof api.genre>>['albums'] = [];
 let apiUnreachable = false;
+let rankingAvailable = false;
 
 try {
-  const result = await api.genre(slug);
-  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-genres', `genre-${slug}`]);
+  const result = await api.genre(slug, period);
+  rankingAvailable = result.rankingAvailable;
+  if (rankingAvailable) {
+    setPublicCatalogCache(Astro.response.headers, 60, ['catalog-genres', `genre-${slug}`], 120);
+  } else {
+    Astro.response.headers.set('Cache-Control', 'no-store');
+  }
   label = result.genre.label;
   tracks = result.tracks;
   hasMore = result.hasMore;
@@ -49,17 +60,34 @@ try {
     )
   }
 
-  <div class="chip-row genre-switch">
-    {GENRES.map((g) => (
-      <a class:list={['pill', { 'is-active': g.slug === slug }]} href={`/genre/${g.slug}`}>{g.label}</a>
+  <FeaturedGenres variant="chips" />
+
+  <nav class="genre-periods" aria-label="Listening period">
+    {GENRE_PERIODS.map((value) => (
+      <a
+        class:list={['pill', { 'is-active': value === period }]}
+        href={`/genre/${slug}?period=${value}`}
+        aria-current={value === period ? 'page' : undefined}
+      >{periodLabels[value]}</a>
     ))}
-  </div>
+  </nav>
+  {!apiUnreachable && tracks.length > 0 && (
+    <p class="genre-rank-note">
+      {!rankingAvailable
+        ? 'Listening rankings are temporarily unavailable.'
+        : tracks[0].playCount === 0
+          ? 'No Discovery Music plays recorded for this period yet.'
+          : 'Ranked by plays on Discovery Music.'}
+    </p>
+  )}
 
   {
     tracks.length > 0 ? (
       <SearchTracks
         client:load
         genreSlug={slug}
+        genrePeriod={period}
+        heading={rankingAvailable && tracks[0].playCount > 0 ? 'Most played tracks' : 'Songs'}
         initialTracks={tracks}
         hasMore={hasMore}
       />
@@ -90,7 +118,12 @@ try {
 </Layout>
 
 <style>
-  .genre-switch {
+  .genre-periods {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
     margin-top: 22px;
   }
+
+  .genre-rank-note { margin: 12px 0 0; color: var(--ash); font-size: 0.85rem; }
 </style>
