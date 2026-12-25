@@ -82,7 +82,8 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       request<{ tracks: Track[]; hasMore: boolean }>(
         `/catalog/search/tracks?q=${encodeURIComponent(q)}&offset=${offset}`,
       ),
-    trending: () => request<Track[]>('/catalog/charts/trending'),
+    trending: (order?: 'chart') =>
+      request<Track[]>(order === 'chart' ? '/catalog/charts/trending?order=chart' : '/catalog/charts/trending'),
     favoriteChart: () => request<FavoriteChartTrack[]>('/catalog/charts/favorites'),
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
     track: (id: string) => request<Track>(`/catalog/tracks/${encodeURIComponent(id)}`),

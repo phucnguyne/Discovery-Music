@@ -264,13 +264,15 @@ test('loads chart metadata in one ID lookup and skips unused album track lookups
       artistName: 'Artist',
       trackName: trackId === 501 ? 'First' : 'Second',
       trackTimeMillis: 180_000,
-      previewUrl: 'https://example.test/preview',
+      previewUrl: trackId === 502 ? 'https://example.test/preview' : undefined,
     })) });
   });
 
   const songs = await request('GET', '/catalog/charts/trending?country=gb', 200);
+  const chart = await request('GET', '/catalog/charts/trending?country=gb&order=chart', 200);
   const albums = await request('GET', '/catalog/charts/new-releases?country=gb', 200);
-  assert.deepEqual(songs.data.map(({ id }) => id), ['501', '502']);
+  assert.deepEqual(songs.data.map(({ id }) => id), ['502', '501']);
+  assert.deepEqual(chart.data.map(({ id }) => id), ['501', '502']);
   assert.deepEqual(albums.data.map(({ id }) => id), ['601']);
   assert.equal(requests.length, 3);
   assert.equal(requests[1].searchParams.get('id'), '501,502');
