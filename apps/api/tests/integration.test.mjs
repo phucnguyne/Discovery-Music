@@ -303,3 +303,91 @@ test('caches successful track details and distinguishes upstream failures from m
   await request('GET', '/catalog/tracks/703', 200);
   assert.equal(lookup.mock.callCount(), 3);
 });
+
+test('serves artist suggestions and reuses song and artist results on full search', async (t) => {
+  const entities = [];
+  const artworkUrl100 = 'https://example.test/art/100x100bb.jpg';
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const entity = new URL(input).searchParams.get('entity');
+    entities.push(entity);
+    if (entity === 'musicArtist') {
+      return Response.json({ results: [{ wrapperType: 'artist', artistId: 39, artistName: 'Matched Artist' }] });
+    }
+    if (entity === 'song') {
+      return Response.json({ results: [{
+        wrapperType: 'track', kind: 'song', trackId: 390, trackName: 'Matched Song',
+        artistId: 39, artistName: 'Matched Artist', artworkUrl100,
+      }] });
+    }
+    return Response.json({ results: [] });
+  });
+
+  const suggestions = await request('GET', '/catalog/search/suggestions?q=Matched%20Artist', 200);
+  assert.equal(suggestions.data.artists[0].name, 'Matched Artist');
+  assert.match(suggestions.data.artists[0].coverUrl, /600x600bb/);
+  assert.equal(suggestions.data.tracks[0].title, 'Matched Song');
+  assert.deepEqual(entities, ['song', 'musicArtist']);
+
+  await request('GET', '/catalog/search?q=matched%20%20artist', 200);
+  assert.deepEqual(entities, ['song', 'musicArtist', 'album']);
+});
+
+test('lists Apple genres and paginates beyond the previous two-hundred-song limit', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith('/genres')) {
+      return Response.json({ '34': { subgenres: { '6': { name: 'Country' }, '17': { name: 'Hip-Hop/Rap' } } } });
+    }
+    const term = url.searchParams.get('term');
+    const start = term === 'pop hits' ? 1000 : 1200;
+    const results = Array.from({ length: 200 }, (_, i) => ({
+      wrapperType: 'track', kind: 'song', trackId: start + i,
+      trackName: `Song ${i}`, artistId: 1, artistName: 'Artist',
+    }));
+    return Response.json({ results });
+  });
+
+  const list = await request('GET', '/catalog/genres', 200);
+  assert.ok(list.data.some(({ slug }) => slug === 'country'));
+  assert.ok(!list.data.some(({ slug }) => slug === 'hip-hop-rap'));
+  const page = await request('GET', '/catalog/genres/pop/tracks?offset=200', 200);
+  assert.equal(page.data.tracks.length, 10);
+  assert.equal(page.data.tracks[0].id, '1100');
+  assert.equal(page.data.hasMore, true);
+});
+
+test('ranks artist songs by real plays and charts by unique favorites', async (t) => {
+  const older = { ...track, trackId: '901', artistId: '90' };
+  const newer = { ...track, trackId: '902', artistId: '90' };
+  const first = await signIn('rank-one@example.test');
+  const second = await signIn('rank-two@example.test');
+  await request('POST', '/me/listening-events', 201, { cookie: first, body: older });
+  await request('POST', '/me/favorites', 201, { cookie: first, body: older });
+  await request('POST', '/me/favorites', 201, { cookie: first, body: older });
+  await request('POST', '/me/favorites', 201, { cookie: second, body: older });
+  await request('POST', '/me/favorites', 201, { cookie: second, body: newer });
+
+  const songs = [older, newer].map(({ trackId }, index) => ({
+    wrapperType: 'track', kind: 'song', trackId: Number(trackId),
+    trackName: index ? 'A New Song' : 'Z Old Song', artistId: 90, artistName: 'Artist',
+    releaseDate: index ? '2025-01-01T00:00:00Z' : '2015-01-01T00:00:00Z',
+  }));
+  const lookup = t.mock.method(globalThis, 'fetch', async () => Response.json({ results: songs }));
+
+  const popular = await request('GET', '/catalog/artists/90/tracks', 200);
+  const recent = await request('GET', '/catalog/artists/90/tracks?sort=recent', 200);
+  const oldest = await request('GET', '/catalog/artists/90/tracks?sort=oldest', 200);
+  const title = await request('GET', '/catalog/artists/90/tracks?sort=title', 200);
+  assert.deepEqual(popular.data.tracks.map(({ id }) => id), ['901', '902']);
+  assert.deepEqual(recent.data.tracks.map(({ id }) => id), ['902', '901']);
+  assert.deepEqual(oldest.data.tracks.map(({ id }) => id), ['901', '902']);
+  assert.deepEqual(title.data.tracks.map(({ id }) => id), ['902', '901']);
+  assert.equal(lookup.mock.callCount(), 1);
+  await request('GET', '/catalog/artists/90/tracks?sort=invalid', 400);
+
+  const chart = await request('GET', '/catalog/charts/favorites', 200);
+  assert.deepEqual(chart.data.map(({ id, title, favoriteCount }) => [id, title, favoriteCount]), [
+    ['901', 'Z Old Song', 2], ['902', 'A New Song', 1],
+  ]);
+  assert.match(chart.headers.get('Cache-Control'), /s-maxage=60/);
+});

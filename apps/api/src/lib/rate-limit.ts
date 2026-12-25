@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import type { Context } from 'hono';
 import { Ratelimit } from '@upstash/ratelimit';
-import { Redis } from '@upstash/redis';
+import { cacheNamespace, redis } from './redis.js';
 
 interface Bucket {
   count: number;
@@ -12,17 +12,6 @@ interface Bucket {
 const buckets = new Map<string, Bucket>();
 const MAX_BUCKETS = 20_000;
 let callsSinceCleanup = 0;
-const redisUrl = process.env.UPSTASH_REDIS_REST_URL;
-const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN;
-
-if (Boolean(redisUrl) !== Boolean(redisToken)) {
-  throw new Error('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must both be configured');
-}
-if (process.env.NODE_ENV === 'production' && !redisUrl) {
-  throw new Error('Upstash Redis credentials are required for production rate limiting');
-}
-
-const redis = redisUrl && redisToken ? new Redis({ url: redisUrl, token: redisToken }) : null;
 const distributedLimiters = new Map<string, Ratelimit>();
 
 /** The ingress proxy must append the connecting address to X-Forwarded-For.
@@ -49,7 +38,7 @@ export async function withinRateLimit(key: string, max: number, windowMs: number
       limiter = new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(max, `${windowMs / 1000} s`),
-        prefix: `music:${process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development'}:ratelimit`,
+        prefix: `${cacheNamespace}:ratelimit`,
       });
       distributedLimiters.set(configKey, limiter);
     }

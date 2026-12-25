@@ -1,0 +1,57 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import TopBar from '../../components/TopBar.astro';
+import { GENRES } from '@music/types';
+
+import { api } from '../../lib/api';
+import { setPublicCatalogCache } from '../../lib/cache';
+
+export const prerender = false;
+
+let genres = GENRES;
+try {
+  genres = await api.genres();
+  setPublicCatalogCache(Astro.response.headers, 300, ['catalog-genres']);
+} catch {
+  Astro.response.headers.set('Cache-Control', 'no-store');
+}
+---
+
+<Layout title="Music genres" description="Browse songs and albums by genre.">
+  <TopBar title="Browse genres" backHref="/" backLabel="home" />
+  <ul class="genre-grid">
+    {genres.map(({ slug, label }) => (
+      <li><a href={`/genre/${slug}`}>{label}<span aria-hidden="true">→</span></a></li>
+    ))}
+  </ul>
+</Layout>
+
+<style>
+  .genre-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 14px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .genre-grid a {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 104px;
+    height: 100%;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    background: var(--ink-soft);
+    color: var(--paper);
+    font-family: var(--font-display);
+    font-size: 1.13rem;
+    font-weight: 600;
+  }
+
+  .genre-grid a:hover { border-color: var(--amber-dim); background: var(--ink-raised); }
+  .genre-grid span { color: var(--amber); }
+</style>

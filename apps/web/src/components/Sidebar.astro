@@ -39,9 +39,14 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
             <span>Search</span>
           </a>
         </li>
+        <li>
+          <a href="/charts" class:list={{ 'is-active': isActive('/charts') }} aria-current={isActive('/charts') ? 'page' : undefined}>
+            <span>Charts</span>
+          </a>
+        </li>
       </ul>
 
-      <p class="nav__label">Genres</p>
+      <p class="nav__label"><a href="/genre">Genres</a></p>
       <ul class="nav__list nav__list--genres">
         {
           GENRES.map((g) => (
@@ -79,6 +84,7 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
     </nav>
 
     <div class="sidebar__foot">
+      <button class="shortcut-trigger" type="button" data-shortcuts-open aria-haspopup="dialog" aria-keyshortcuts="?">Keyboard shortcuts</button>
       <p>Catalog data via the iTunes Search API. 30-second previews only.</p>
     </div>
   </div>
@@ -157,6 +163,16 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
     text-transform: uppercase;
     color: var(--sb-text-dim);
     margin: 20px 8px 8px;
+  }
+
+  .nav__label a:hover { color: var(--sb-text); }
+
+  .shortcut-trigger {
+    display: block;
+    margin-bottom: 10px;
+    color: var(--sb-text-muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
 
   .nav__label:first-child {

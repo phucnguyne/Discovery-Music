@@ -1,33 +1,63 @@
 // apps/api/src/lib/cache.ts
 //
-// This small per-instance cache avoids repeat provider lookups on a warm
-// function. Public catalog responses are shared across instances by the CDN.
+import { cacheNamespace, redis } from './redis.js';
 
 interface Entry<T> {
   value: T;
   expiresAt: number;
+  staleUntil: number;
 }
 
 const store = new Map<string, Entry<unknown>>();
+const pending = new Map<string, Promise<unknown>>();
 const MAX_ENTRIES = 1_000;
+const STALE_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 60 * 1000;
 let readsSinceCleanup = 0;
 
-/** Returns true when `v` looks like a meaningful result worth caching.
- *  Empty arrays, null, and undefined are treated as transient failures
- *  (e.g. iTunes was temporarily unreachable) and are NOT cached so the
- *  next request retries the upstream immediately instead of serving
- *  stale emptiness for the full TTL. */
-function isCacheable(v: unknown): boolean {
-  if (v == null) return false;
-  if (Array.isArray(v) && v.length === 0) return false;
-  // Genre/artist responses are objects with nested arrays — cache them
-  // only when at least one nested array is non-empty.
-  if (typeof v === 'object' && !Array.isArray(v)) {
-    const vals = Object.values(v as Record<string, unknown>);
-    const arrays = vals.filter(Array.isArray);
-    if (arrays.length > 0 && arrays.every((a) => a.length === 0)) return false;
+function remember<T>(key: string, entry: Entry<T>) {
+  if (!store.has(key) && store.size >= MAX_ENTRIES) {
+    const oldestKey = store.keys().next().value;
+    if (oldestKey !== undefined) store.delete(oldestKey);
   }
-  return true;
+  store.set(key, entry);
+}
+
+async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, local?: Entry<T>): Promise<T> {
+  // Store public catalog metadata across function instances. Keep short-lived,
+  // high-cardinality search and social ranking entries in memory and the CDN.
+  const shared = ttlMs >= 5 * 60 * 1000 ? redis : null;
+  const sharedKey = `${cacheNamespace}:catalog:v2:${key}`;
+  const entry = shared ? await shared.get<Entry<T>>(sharedKey).catch(() => null) : null;
+  if (entry && entry.expiresAt > Date.now()) {
+    remember(key, entry);
+    return entry.value;
+  }
+
+  const stale = entry ?? local;
+  function useStale(): T | undefined {
+    const now = Date.now();
+    if (!stale || stale.staleUntil <= now) return undefined;
+    remember(key, { ...stale, expiresAt: Math.min(now + RETRY_MS, stale.staleUntil) });
+    return stale.value;
+  }
+
+  let value: T;
+  try {
+    value = await fn();
+  } catch (error) {
+    const fallback = useStale();
+    if (fallback !== undefined) return fallback;
+    throw error;
+  }
+
+  if (value == null) return useStale() ?? value;
+  const expiresAt = Date.now() + ttlMs;
+  const staleUntil = expiresAt + (shared ? STALE_MS : 0);
+  const refreshed = { value, expiresAt, staleUntil };
+  remember(key, refreshed);
+  await shared?.set(sharedKey, refreshed, { px: ttlMs + STALE_MS }).catch(() => null);
+  return value;
 }
 
 export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
@@ -36,22 +66,18 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
     readsSinceCleanup = 0;
     const now = Date.now();
     for (const [cachedKey, entry] of store) {
-      if (entry.expiresAt <= now) store.delete(cachedKey);
+      if (entry.staleUntil <= now) store.delete(cachedKey);
     }
   }
 
-  const hit = store.get(key);
+  const hit = store.get(key) as Entry<T> | undefined;
   if (hit && hit.expiresAt > Date.now()) {
-    return hit.value as T;
+    return hit.value;
   }
-  if (hit) store.delete(key);
-  const value = await fn();
-  if (isCacheable(value)) {
-    if (store.size >= MAX_ENTRIES) {
-      const oldestKey = store.keys().next().value;
-      if (oldestKey !== undefined) store.delete(oldestKey);
-    }
-    store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-  return value;
+  const inFlight = pending.get(key) as Promise<T> | undefined;
+  if (inFlight) return inFlight;
+
+  const request = refresh(key, ttlMs, fn, hit).finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
 }

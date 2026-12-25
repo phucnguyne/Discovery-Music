@@ -28,7 +28,7 @@ const trendingRest = trending.slice(1, 9);
 
 <Layout
   title="Discover music"
-  description="Explore trending songs, new album releases, artists and hand-picked music recommendations."
+  description="Explore trending songs, recent albums in the Apple charts, artists and hand-picked music recommendations."
 >
   <TopBar eyebrow="Discovery Music" title="Find something to play" />
 
@@ -41,7 +41,7 @@ const trendingRest = trending.slice(1, 9);
   <Hero track={heroTrack} />
 
   <section class="section">
-    <SectionHeader eyebrow="Right now" title="Trending tracks" />
+    <SectionHeader eyebrow="Right now" title="Trending tracks" seeAllHref="/charts" />
     {
       trendingRest.length > 0 ? (
         <div class="track-list">
@@ -67,7 +67,7 @@ const trendingRest = trending.slice(1, 9);
   </section>
 
   <section class="section">
-    <SectionHeader eyebrow="Fresh" title="New releases" />
+    <SectionHeader title="Recent albums in Apple charts" />
     {
       newAlbums.length > 0 ? (
         <div class="grid-cards">
@@ -88,7 +88,7 @@ const trendingRest = trending.slice(1, 9);
   </section>
 
   <section class="section">
-    <SectionHeader title="Browse genres" />
+    <SectionHeader title="Browse genres" seeAllHref="/genre" />
     <div class="chip-row">
       {GENRES.map((g) => (
         <a class="pill" href={`/genre/${g.slug}`}>{g.label}</a>

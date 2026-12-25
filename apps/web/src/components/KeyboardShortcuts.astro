@@ -1,0 +1,66 @@
+<dialog class="shortcuts" id="keyboard-shortcuts" aria-labelledby="keyboard-shortcuts-title">
+  <header>
+    <h2 id="keyboard-shortcuts-title">Keyboard shortcuts</h2>
+    <form method="dialog">
+      <button type="submit" class="pill" autofocus>Close</button>
+    </form>
+  </header>
+  <dl>
+    <div><dt>Play or pause</dt><dd><kbd>Space</kbd></dd></div>
+    <div><dt>Seek back or forward 5 seconds</dt><dd><kbd>←</kbd> / <kbd>→</kbd></dd></div>
+    <div><dt>Previous or next track</dt><dd><kbd>Shift</kbd> + <kbd>←</kbd> / <kbd>→</kbd></dd></div>
+    <div><dt>Focus search</dt><dd><kbd>/</kbd></dd></div>
+    <div><dt>Open keyboard shortcuts</dt><dd><kbd>?</kbd></dd></div>
+    <div><dt>Close this dialog</dt><dd><kbd>Esc</kbd></dd></div>
+  </dl>
+</dialog>
+
+<script>
+  import { ignoresShortcut } from '../lib/keyboard';
+
+  function openShortcuts() {
+    const dialog = document.querySelector<HTMLDialogElement>('#keyboard-shortcuts');
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  document.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('[data-shortcuts-open]')) openShortcuts();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (ignoresShortcut(event)) return;
+    if (event.key === '?') {
+      event.preventDefault();
+      openShortcuts();
+    } else if (event.key === '/') {
+      const search = document.querySelector<HTMLInputElement>('[data-shortcut-search]');
+      if (search) {
+        event.preventDefault();
+        search.focus();
+      }
+    }
+  });
+</script>
+
+<style>
+  .shortcuts {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(430px, calc(100% - 32px));
+    max-height: calc(100% - 32px);
+    padding: 20px;
+    color: var(--paper);
+    background: var(--ink-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    box-shadow: var(--shadow-card);
+  }
+
+  .shortcuts::backdrop { background: rgb(12 13 17 / 54%); }
+  .shortcuts header, .shortcuts dl div { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .shortcuts h2 { margin: 0; }
+  .shortcuts dl { display: grid; gap: 12px; margin: 18px 0 0; }
+  .shortcuts dd { margin: 0; text-align: end; }
+  .shortcuts kbd { display: inline-block; padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; font: 0.8rem var(--font-mono); }
+</style>

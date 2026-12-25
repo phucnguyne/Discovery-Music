@@ -9,6 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@music/types": "workspace:*",
     "zod": "^3.24.1"
   }
 }

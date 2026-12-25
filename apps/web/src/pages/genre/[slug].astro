@@ -5,18 +5,18 @@ import SectionHeader from '../../components/SectionHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import SearchTracks from '../../components/react/SearchTracks';
 import { api } from '../../lib/api';
+import { MusicApiError } from '@music/api-client';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { GENRES } from '@music/types';
 
 export const prerender = false;
 
 const { slug } = Astro.params;
-const knownGenre = GENRES.find((g) => g.slug === slug);
-
-if (!knownGenre || !slug) {
+if (!slug) {
   return Astro.redirect('/404');
 }
 
+let label = GENRES.find((genre) => genre.slug === slug)?.label ?? slug.replaceAll('-', ' ');
 let tracks: Awaited<ReturnType<typeof api.genre>>['tracks'] = [];
 let hasMore = false;
 let albums: Awaited<ReturnType<typeof api.genre>>['albums'] = [];
@@ -25,20 +25,23 @@ let apiUnreachable = false;
 try {
   const result = await api.genre(slug);
   setPublicCatalogCache(Astro.response.headers, 900, ['catalog-genres', `genre-${slug}`]);
+  label = result.genre.label;
   tracks = result.tracks;
   hasMore = result.hasMore;
   albums = result.albums;
-} catch {
+} catch (error) {
+  if (error instanceof MusicApiError && (error.status === 400 || error.status === 404)) return Astro.redirect('/404');
+  Astro.response.status = 503;
   apiUnreachable = true;
   Astro.response.headers.set('Cache-Control', 'no-store');
 }
 ---
 
 <Layout
-  title={`${knownGenre.label} music`}
-  description={`Discover ${knownGenre.label.toLowerCase()} songs and albums, browse artists, and play music previews.`}
+  title={`${label} music`}
+  description={`Discover ${label.toLowerCase()} songs and albums, browse artists, and play music previews.`}
 >
-  <TopBar eyebrow="Genre" title={knownGenre.label} />
+  <TopBar eyebrow="Genre" title={label} backHref="/genre" backLabel="all genres" />
 
   {
     apiUnreachable && (
@@ -48,7 +51,7 @@ try {
 
   <div class="chip-row genre-switch">
     {GENRES.map((g) => (
-      <a class:list={['pill', { 'is-active': g.slug === knownGenre.slug }]} href={`/genre/${g.slug}`}>{g.label}</a>
+      <a class:list={['pill', { 'is-active': g.slug === slug }]} href={`/genre/${g.slug}`}>{g.label}</a>
     ))}
   </div>
 
@@ -63,7 +66,7 @@ try {
     ) : (
       <section class="section">
         <SectionHeader title="Songs" />
-        {!apiUnreachable && <p class="empty-state">No {knownGenre.label} tracks found right now.</p>}
+        {!apiUnreachable && <p class="empty-state">No {label} tracks found right now.</p>}
       </section>
     )
   }
@@ -79,7 +82,7 @@ try {
             ))}
           </div>
         ) : (
-          !apiUnreachable && <p class="empty-state">No {knownGenre.label} albums found right now.</p>
+          !apiUnreachable && <p class="empty-state">No {label} albums found right now.</p>
         )
       }
     </section>

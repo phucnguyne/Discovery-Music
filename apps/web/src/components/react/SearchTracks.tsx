@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Track } from '@music/types';
+import type { ArtistTrackSort, Track } from '@music/types';
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
@@ -10,6 +10,7 @@ type Props = {
   heading?: string;
   eyebrow?: string;
   seeAllHref?: string;
+  artistSort?: ArtistTrackSort;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
@@ -19,6 +20,7 @@ type Props = {
 export default function SearchTracks({
   query,
   artistId,
+  artistSort,
   genreSlug,
   initialTracks,
   hasMore: initialHasMore,
@@ -39,9 +41,12 @@ export default function SearchTracks({
       const page = genreSlug
         ? await api.genreTracks(genreSlug, offset)
         : artistId
-          ? await api.artistTracks(artistId, offset)
+          ? await api.artistTracks(artistId, offset, artistSort)
           : await api.searchTracks(query ?? '', offset);
-      setTracks((current) => [...current, ...page.tracks]);
+      setTracks((current) => {
+        const ids = new Set(current.map(({ id }) => id));
+        return [...current, ...page.tracks.filter(({ id }) => !ids.has(id))];
+      });
       setOffset((current) => current + page.tracks.length);
       setHasMore(page.hasMore && page.tracks.length > 0);
     } catch {
@@ -164,7 +169,7 @@ export default function SearchTracks({
       </p>
       {hasMore && (
         <button className="search-tracks__more" type="button" onClick={loadMore} disabled={loading}>
-          {loading ? 'Loading…' : error ? 'Try again' : `Load 10 more ${artistId ? 'tracks' : 'songs'}`}
+          {loading ? 'Loading…' : error ? 'Try again' : `Load more ${artistId ? 'tracks' : 'songs'}`}
         </button>
       )}
 

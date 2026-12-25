@@ -13,9 +13,10 @@ interface Props {
   trackId: string;
   previewUrl?: string;
   durationMs?: number;
+  favoriteCount?: number;
 }
 
-const { index, title, artist, artistId, genre, album, artwork, trackId, previewUrl, durationMs } = Astro.props;
+const { index, title, artist, artistId, genre, album, artwork, trackId, previewUrl, durationMs, favoriteCount } = Astro.props;
 const playable = Boolean(previewUrl);
 const displayArtists = getDisplayArtists(artist, artistId);
 ---
@@ -33,6 +34,7 @@ const displayArtists = getDisplayArtists(artist, artistId);
         </>
       ))}
     </span>
+    {favoriteCount !== undefined && <span class="track-row__favorite-count">{favoriteCount} {favoriteCount === 1 ? 'favorite' : 'favorites'}</span>}
   </div>
   <span class="track-row__duration">{formatDuration(durationMs)}</span>
 
@@ -211,6 +213,8 @@ const displayArtists = getDisplayArtists(artist, artistId);
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+
+  .track-row__favorite-count { display: block; color: var(--ash-dim); font-size: 0.75rem; }
 
   .track-row__duration {
     font-family: var(--font-mono);

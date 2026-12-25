@@ -5,6 +5,8 @@ import SectionHeader from '../components/SectionHeader.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import SearchTracks from '../components/react/SearchTracks';
 import { api } from '../lib/api';
+import { thumbSrc } from '../lib/format';
+import { setPublicCatalogCache } from '../lib/cache';
 
 export const prerender = false;
 
@@ -15,6 +17,7 @@ let searchFailed = false;
 if (q) {
   try {
     results = await api.search(q);
+    setPublicCatalogCache(Astro.response.headers, 60, ['catalog-search'], 120);
   } catch {
     searchFailed = true;
     Astro.response.headers.set('Cache-Control', 'no-store');
@@ -46,7 +49,19 @@ if (q) {
         <div class="grid-cards">
           {results.artists.map((a) => (
             <a class="artist-chip" href={`/artist/${a.id}?from=search&q=${encodeURIComponent(q)}`}>
-              <span class="artist-chip__avatar" aria-hidden="true">{a.name.slice(0, 1)}</span>
+              <span class="artist-chip__avatar" aria-hidden="true">
+                {a.name.slice(0, 1)}
+                <img
+                  data-artist-cover={a.coverUrl ? undefined : a.id}
+                  src={a.coverUrl ? thumbSrc(a.coverUrl) : undefined}
+                  alt=""
+                  width="44"
+                  height="44"
+                  loading="lazy"
+                  decoding="async"
+                  hidden={!a.coverUrl}
+                />
+              </span>
               <span class="artist-chip__name">{a.name}</span>
               <span class="artist-chip__genre">{a.genre}</span>
             </a>
@@ -96,6 +111,52 @@ if (q) {
   }
 </Layout>
 
+<script>
+  import { api } from '../lib/api';
+  import { thumbSrc } from '../lib/format';
+
+  let activeRequest: AbortController | undefined;
+  let observer: IntersectionObserver | undefined;
+
+  document.addEventListener('astro:before-swap', () => {
+    activeRequest?.abort();
+    observer?.disconnect();
+  });
+
+  document.addEventListener('astro:page-load', () => {
+    const images = [...document.querySelectorAll<HTMLImageElement>('.artist-chip__avatar img')];
+    for (const image of images) {
+      if (image.complete && image.hasAttribute('src') && image.naturalWidth === 0) image.hidden = true;
+      image.addEventListener('error', () => { image.hidden = true; });
+    }
+    const missing = images.filter((image) => image.dataset.artistCover);
+    if (missing.length === 0) return;
+
+    observer = new IntersectionObserver(async (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer?.disconnect();
+      const request = new AbortController();
+      activeRequest = request;
+      try {
+        const ids = missing.flatMap((image) => image.dataset.artistCover ? [image.dataset.artistCover] : []);
+        const covers = await api.artistArtwork(ids, request.signal);
+        if (request.signal.aborted) return;
+        for (const image of missing) {
+          const cover = covers[image.dataset.artistCover ?? ''];
+          if (!cover) continue;
+          image.src = thumbSrc(cover);
+          image.hidden = false;
+        }
+      } catch {
+        // Keep the initials when artwork is unavailable.
+      }
+    }, { rootMargin: '160px' });
+    for (const image of missing) {
+      if (image.parentElement) observer.observe(image.parentElement);
+    }
+  });
+</script>
+
 <style>
   .search-error {
     display: flex;
@@ -127,6 +188,8 @@ if (q) {
   }
 
   .artist-chip__avatar {
+    position: relative;
+    overflow: hidden;
     width: 44px;
     height: 44px;
     border-radius: 999px;
@@ -136,6 +199,14 @@ if (q) {
     color: var(--amber);
     font-family: var(--font-display);
     font-size: 1.1rem;
+  }
+
+  .artist-chip__avatar img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
 
   .artist-chip__name {

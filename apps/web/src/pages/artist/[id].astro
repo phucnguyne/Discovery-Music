@@ -9,15 +9,25 @@ import VinylArt from '../../components/VinylArt.astro';
 import { api } from '../../lib/api';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
+import { ARTIST_TRACK_SORTS, type ArtistTrackSort } from '@music/types';
 
 export const prerender = false;
 
 const { id } = Astro.params;
 if (!id) return Astro.redirect('/404');
 
+const sortLabels: Record<ArtistTrackSort, string> = {
+  popular: 'Most played on Discovery Music',
+  recent: 'Newest first',
+  oldest: 'Oldest first',
+  title: 'Title A–Z',
+};
+const requestedSort = Astro.url.searchParams.get('sort');
+const sort = ARTIST_TRACK_SORTS.find((value) => value === requestedSort) ?? 'popular';
+
 let profile: Awaited<ReturnType<typeof api.artist>> | null = null;
 try {
-  profile = await api.artist(id);
+  profile = await api.artist(id, sort);
 } catch (err) {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
@@ -26,7 +36,12 @@ try {
 }
 
 const { artist, albums, topTracks, hasMoreTopTracks } = profile;
-setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-artists', `artist-${artist.id}`]);
+setPublicCatalogCache(
+  Astro.response.headers,
+  sort === 'popular' ? 60 : 1800,
+  ['catalog-artists', `artist-${artist.id}`],
+  sort === 'popular' ? 120 : undefined,
+);
 const featureArt = albums[0]?.coverUrl || '/favicon.svg';
 const searchQuery = Astro.url.searchParams.get('from') === 'search'
   ? Astro.url.searchParams.get('q')?.trim()
@@ -55,19 +70,29 @@ const albumHref = (albumId: string) =>
     </div>
   </section>
 
+  <form class="artist-sort" action={Astro.url.pathname} method="get">
+    {searchQuery && <><input type="hidden" name="from" value="search" /><input type="hidden" name="q" value={searchQuery} /></>}
+    <label for="artist-track-sort">Sort tracks</label>
+    <select id="artist-track-sort" name="sort">
+      {ARTIST_TRACK_SORTS.map((value) => <option value={value} selected={value === sort}>{sortLabels[value]}</option>)}
+    </select>
+    <button class="pill" type="submit">Apply</button>
+  </form>
+
   {
     topTracks.length > 0 ? (
       <SearchTracks
         client:load
         artistId={artist.id}
-        heading="Top tracks"
+        artistSort={sort}
+        heading={sort === 'popular' ? 'Most played on Discovery Music' : 'Tracks'}
         initialTracks={topTracks}
         hasMore={hasMoreTopTracks}
       />
     ) : (
       <section class="section">
         <SectionHeader title="Top tracks" />
-        <p class="empty-state">No previewable tracks found for this artist.</p>
+        <p class="empty-state">No tracks found for this artist.</p>
       </section>
     )
   }
@@ -89,6 +114,24 @@ const albumHref = (albumId: string) =>
 </Layout>
 
 <style>
+  .artist-sort {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 28px;
+    color: var(--ash);
+    font-size: 0.88rem;
+  }
+
+  .artist-sort select {
+    color: var(--paper);
+    background: var(--ink-raised);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    padding: 8px;
+  }
+
   .artist-hero {
     display: flex;
     align-items: center;

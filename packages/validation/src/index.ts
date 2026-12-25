@@ -1,5 +1,6 @@
 // packages/validation/src/index.ts
 import { z } from 'zod';
+import { ARTIST_TRACK_SORTS } from '@music/types';
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(1, 'q is required').max(200),
@@ -15,6 +16,11 @@ export const artistTracksQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(190).refine((value) => value % 10 === 0, {
     message: 'offset must be a multiple of 10',
   }),
+  sort: z.enum(ARTIST_TRACK_SORTS).default('popular'),
+});
+
+export const genreTracksQuerySchema = z.object({
+  offset: z.coerce.number().int().min(0).max(1000).multipleOf(10),
 });
 
 export const genreSlugSchema = z.object({
