@@ -3,46 +3,37 @@ import Layout from '../layouts/Layout.astro';
 import TopBar from '../components/TopBar.astro';
 import SectionHeader from '../components/SectionHeader.astro';
 import ChartEntries from '../components/ChartEntries.astro';
-import { MUSIC_CHART_PAGE_SIZE, type FavoriteChartTrack, type MusicChartPage } from '@music/types';
+import { MUSIC_CHART_PAGE_SIZE, type MusicChartKind, type MusicChartPage } from '@music/types';
 import { api } from '../lib/api';
 import { setPublicCatalogCache } from '../lib/cache';
-import { chartHref, chartStorefronts, chartViewFromParams, type ChartView } from '../lib/chart-view';
+import { chartHref, chartStorefronts, chartViewFromParams } from '../lib/chart-view';
 
 export const prerender = false;
 
 const { kind, country, offset } = chartViewFromParams(Astro.url.searchParams);
-const favorites = kind === 'favorites';
 const region = chartStorefronts.find((item) => item.country === country)?.label ?? country.toUpperCase();
-const headings: Record<ChartView, string> = {
+const headings: Record<MusicChartKind, string> = {
   songs: 'Top songs on Apple Music',
   albums: 'Top albums on Apple Music',
   artists: 'Trending artists',
-  favorites: 'Most favorited on Discovery Music',
 };
 const views = [
   { kind: 'songs', label: 'Songs' },
   { kind: 'albums', label: 'Albums' },
   { kind: 'artists', label: 'Artists' },
-  { kind: 'favorites', label: 'Most favorited' },
 ] as const;
 
-let page: MusicChartPage | { kind: 'favorites'; items: FavoriteChartTrack[]; offset: 0; total: number; nextOffset: null } | null = null;
+let page: MusicChartPage | null = null;
 try {
-  if (kind === 'favorites') {
-    const items = await api.favoriteChart();
-    page = { kind, items, offset: 0, total: items.length, nextOffset: null };
-    setPublicCatalogCache(Astro.response.headers, 60, ['chart-favorites'], 120);
-  } else {
-    page = await api.musicChart(kind, country, offset);
-    setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', `charts-trending-${country}`]);
-  }
+  page = await api.musicChart(kind, country, offset);
+  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', `charts-trending-${country}`]);
 } catch {
   Astro.response.status = 503;
   Astro.response.headers.set('Cache-Control', 'no-store');
 }
 ---
 
-<Layout title={favorites ? 'Most favorited songs' : `Music charts in ${region}`}>
+<Layout title={`Music charts in ${region}`}>
   <TopBar title="Charts" backHref="/" backLabel="home" />
 
   <div class="chart-toolbar">
@@ -55,24 +46,22 @@ try {
         >{view.label}</a>
       ))}
     </nav>
-    {!favorites && (
-      <form class="chart-storefront" action="/charts" method="get">
-        {kind !== 'songs' && <input type="hidden" name="view" value={kind} />}
-        <label for="chart-country">Country or region</label>
-        <select id="chart-country" name="country" data-chart-country>
-          {chartStorefronts.map((storefront) => (
-            <option value={storefront.country} selected={storefront.country === country}>{storefront.label}</option>
-          ))}
-        </select>
-        <noscript><button class="pill" type="submit">View chart</button></noscript>
-      </form>
-    )}
+    <form class="chart-storefront" action="/charts" method="get">
+      {kind !== 'songs' && <input type="hidden" name="view" value={kind} />}
+      <label for="chart-country">Country or region</label>
+      <select id="chart-country" name="country" data-chart-country>
+        {chartStorefronts.map((storefront) => (
+          <option value={storefront.country} selected={storefront.country === country}>{storefront.label}</option>
+        ))}
+      </select>
+      <noscript><button class="pill" type="submit">View chart</button></noscript>
+    </form>
   </div>
 
   <section class="section" data-chart-results>
-    <SectionHeader title={headings[kind]} eyebrow={favorites ? undefined : region} />
+    <SectionHeader title={headings[kind]} eyebrow={region} />
     {kind === 'artists' && <p class="chart-note">Ranked by the number of songs in this region’s Apple Music Top 100. Ties use the highest song rank.</p>}
-    {page && !favorites && page.items.length > 0 && (
+    {page && page.items.length > 0 && (
       <p class="chart-note" data-chart-range data-first-rank={page.offset + 1}>
         Showing {page.offset + 1}–{page.offset + page.items.length} of {page.total}
       </p>
@@ -80,10 +69,10 @@ try {
     {!page
       ? <p class="empty-state" role="alert">We couldn’t load this chart. Please try again shortly.</p>
       : page.items.length > 0
-        ? <ChartEntries page={page} country={favorites ? undefined : country} />
-        : <p class="empty-state">{favorites ? 'No songs have been favorited yet.' : 'There are no chart entries for this selection.'}</p>
+        ? <ChartEntries page={page} country={country} />
+        : <p class="empty-state">There are no chart entries for this selection.</p>
     }
-    {page && !favorites && (
+    {page && (
       <div class="chart-pagination">
         {offset > 0 && (
           <a class="pill" href={chartHref(kind, country, offset - MUSIC_CHART_PAGE_SIZE)}>Previous page</a>

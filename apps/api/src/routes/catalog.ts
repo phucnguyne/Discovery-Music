@@ -15,7 +15,7 @@ import {
   musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS } from '@music/config';
-import { artistTrackPage, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { artistTrackPage, catalogArtist, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cached } from '../lib/cache.js';
 import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreTrackPage } from '../lib/genre-ranking.js';
 import { musicChart, recentChartAlbums } from '../lib/music-charts.js';
@@ -319,23 +319,29 @@ catalog.get('/artists/:id', async (c) => {
   if (!country.success) return c.json(fail('invalid country code'), 400);
 
   const [profile, trackPage] = await Promise.all([
-    cached(`artist-profile:${country.data}:${id}`, CACHE_TTL_MS.artist, async () => {
-      const [artist, albums] = await Promise.all([itunes.lookupArtist(id, country.data), itunes.lookupArtistAlbums(id, 200, country.data)]);
+    cached(`artist-profile:v2:${country.data}:${id}`, CACHE_TTL_MS.artist, async () => {
+      const [artist, albums] = await Promise.all([catalogArtist(id, country.data), itunes.lookupArtistAlbums(id, 200, country.data)]);
       return artist !== null && albums ? { artist: artist ?? null, albums } : null;
     }),
     artistTrackPage(id, sort, 0, country.data),
   ]);
 
-  if (!profile || !trackPage) return catalogUnavailable(c);
+  if (!profile) return catalogUnavailable(c);
   if (!profile.artist) return c.json(fail('artist not found'), 404);
-  setArtistCache(c, id, sort);
-  return c.json(ok({ ...profile, topTracks: trackPage.tracks, hasMoreTopTracks: trackPage.hasMore }));
+  if (!trackPage && sort !== 'popular') return catalogUnavailable(c);
+  if (trackPage) setArtistCache(c, id, sort);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({
+    ...profile,
+    topTracks: trackPage?.tracks ?? [],
+    hasMoreTopTracks: trackPage?.hasMore ?? false,
+    topTracksAvailable: trackPage !== null,
+  }));
 });
 
 function setArtistCache(c: Context, id: string, sort: string) {
   const tags = ['catalog-artists', `artist-${id}`];
-  if (sort === 'popular') setCacheHeader(c, RANKING_TTL_MS, tags, 120);
-  else setCacheHeader(c, CACHE_TTL_MS.artist, tags);
+  setCacheHeader(c, sort === 'popular' ? CACHE_TTL_MS.charts : CACHE_TTL_MS.artist, tags);
 }
 
 catalog.get('/artists/:id/tracks', async (c) => {

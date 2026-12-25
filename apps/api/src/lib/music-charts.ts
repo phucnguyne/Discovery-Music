@@ -11,7 +11,7 @@ function rankedAlbums(country: string) {
   return cached(`apple-chart:albums:${country}`, CACHE_TTL_MS.charts, () => fetchTopAlbums(country));
 }
 
-async function enrichSongs(tracks: Track[], country: string): Promise<Track[]> {
+export async function enrichSongs(tracks: Track[], country: string): Promise<Track[]> {
   if (tracks.length === 0) return [];
   const ids = tracks.map(({ id }) => id);
   const details = await cached(`apple-chart:track-details:${country}:${[...ids].sort().join(',')}`, CACHE_TTL_MS.charts, () =>

@@ -157,6 +157,7 @@ export interface ArtistProfile {
   artist: Artist;
   topTracks: Track[];
   hasMoreTopTracks: boolean;
+  topTracksAvailable?: boolean;
   albums: Album[];
 }
 

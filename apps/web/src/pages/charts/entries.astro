@@ -8,7 +8,6 @@ export const partial = true;
 export const prerender = false;
 
 const { kind, country, offset } = chartViewFromParams(Astro.url.searchParams);
-if (kind === 'favorites') return new Response(null, { status: 400, headers: { 'Cache-Control': 'no-store' } });
 
 let page;
 try {

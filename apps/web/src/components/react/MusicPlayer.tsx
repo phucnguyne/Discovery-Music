@@ -177,7 +177,7 @@ export default function MusicPlayer() {
         const wave = Math.sin(time * 6 + phase) * 0.5 +
           Math.sin(time * 11 + phase * 1.7) * 0.3 +
           Math.sin(time * 2.3 + phase * 0.4) * 0.2;
-        bar.style.height = `${6 + (wave * 0.5 + 0.5) * 26}px`;
+        bar.style.setProperty('--wave-height', `${6 + (wave * 0.5 + 0.5) * 26}px`);
       });
       frame = requestAnimationFrame(draw);
     }
@@ -185,7 +185,7 @@ export default function MusicPlayer() {
     frame = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(frame);
-      bars.forEach((bar) => bar.style.removeProperty('height'));
+      bars.forEach((bar) => bar.style.removeProperty('--wave-height'));
     };
   }, [isPlaying]);
 
@@ -205,6 +205,7 @@ export default function MusicPlayer() {
     if (!audio || !current) return;
     if (isPlaying) {
       audio.pause();
+      setProgress(audio.currentTime);
       setIsPlaying(false);
     } else {
       if (audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration)) {
@@ -297,17 +298,15 @@ export default function MusicPlayer() {
 
         <div className="player__scrub">
           <span className="player__time">{formatTime(progress)}</span>
-          <div className="player__waveform" aria-hidden="true" ref={waveformRef}>
-            {Array.from({ length: BAR_COUNT }).map((_, i) => (
-              <span
-                key={i}
-                className="player__bar"
-                style={{
-                  height: '4px',
-                  background: i / BAR_COUNT < progress / (duration || 30) ? 'var(--amber)' : 'var(--line)',
-                }}
-              />
-            ))}
+          <div className="player__waveform">
+            <div className="player__bars" aria-hidden="true" ref={waveformRef}>
+              {Array.from({ length: BAR_COUNT }, (_, i) => (
+                <span
+                  key={i}
+                  className={i / BAR_COUNT < progress / (duration || 30) ? 'player__bar player__bar--played' : 'player__bar'}
+                />
+              ))}
+            </div>
             <input
               className="player__range"
               type="range"
@@ -317,6 +316,7 @@ export default function MusicPlayer() {
               value={progress}
               onChange={seek}
               aria-label="Seek"
+              aria-valuetext={`${formatTime(progress)} of ${formatTime(duration)}`}
             />
           </div>
           <span className="player__time">{formatTime(duration)}</span>
@@ -414,9 +414,27 @@ export default function MusicPlayer() {
         .player__scrub { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 480px; }
         .player__time { font-family: var(--font-mono); font-size: 0.7rem; color: var(--ash-dim); width: 32px; flex: none; }
         .player__time:last-child { text-align: right; }
-        .player__waveform { position: relative; flex: 1; height: 30px; display: flex; align-items: center; gap: 2px; }
-        .player__bar { flex: 1; min-width: 1px; border-radius: 2px; transition: height 0.05s linear; }
-        .player__range { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+        .player__waveform { position: relative; flex: 1; min-width: 0; height: 30px; }
+        .player__bars { display: flex; align-items: center; height: 100%; gap: 2px; }
+        .player__bar {
+          flex: 1; min-width: 0; height: var(--wave-height, 4px); border-radius: 2px;
+          background: var(--line); transition: height 0.05s linear;
+        }
+        .player__bar--played { background: var(--amber); }
+        .player__range {
+          position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+          appearance: none; background: transparent; cursor: pointer;
+        }
+        .player__range::-webkit-slider-runnable-track { background: transparent; }
+        .player__range::-moz-range-track { background: transparent; }
+        .player__range::-webkit-slider-thumb {
+          appearance: none; width: 12px; height: 12px; border-radius: 50%;
+          background: var(--amber); border: 2px solid var(--ink-soft);
+        }
+        .player__range::-moz-range-thumb {
+          width: 8px; height: 8px; border-radius: 50%;
+          background: var(--amber); border: 2px solid var(--ink-soft);
+        }
         .player__error { font-size: 0.72rem; color: var(--danger); }
         .player__volume { display: flex; align-items: center; gap: 8px; color: var(--ash); justify-self: end; }
         .player__volume input { accent-color: var(--amber); width: 90px; }
