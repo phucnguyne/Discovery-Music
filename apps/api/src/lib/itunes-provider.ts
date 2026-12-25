@@ -282,9 +282,8 @@ export async function lookupTracks(ids: string[], country = 'us'): Promise<Track
     : null;
 }
 
-export async function fetchTopSongs(country = 'us', limit = 10): Promise<Track[] | null> {
-  const candidateLimit = Math.min(limit * 2, 50);
-  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/${candidateLimit}/songs.json`;
+export async function fetchTopSongs(country = 'us'): Promise<Track[] | null> {
+  const url = `${CHARTS_BASE_URL}/${country}/music/most-played/20/songs.json`;
   const data = await safeFetchJSON<ChartFeedResponse<RawChartSong>>(url);
   if (!Array.isArray(data?.feed?.results)) return null;
 
@@ -295,10 +294,7 @@ export async function fetchTopSongs(country = 'us', limit = 10): Promise<Track[]
   if (!details) return null;
 
   const tracksById = new Map(details.map((track) => [track.id, track]));
-  const tracks = chart.map((track) => tracksById.get(track.id) ?? track);
-  const playable = tracks.filter((track) => track.previewUrl && track.durationMs);
-  if (playable.length >= limit) return playable.slice(0, limit);
-  return [...playable, ...tracks.filter((track) => !track.previewUrl || !track.durationMs)].slice(0, limit);
+  return chart.map((track) => tracksById.get(track.id) ?? track);
 }
 
 export async function fetchTopAlbums(country = 'us', limit = 10): Promise<Album[] | null> {

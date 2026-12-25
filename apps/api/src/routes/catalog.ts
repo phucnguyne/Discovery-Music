@@ -135,17 +135,25 @@ catalog.get('/search/tracks', async (c) => {
   return c.json(ok(result));
 });
 
-// GET /catalog/charts/trending?country=us
+// GET /catalog/charts/trending?country=us&order=chart
 catalog.get('/charts/trending', async (c) => {
   const country = c.req.query('country') ?? 'us';
   if (!/^[a-z]{2}$/i.test(country)) return c.json(fail('invalid country code'), 400);
+  const order = c.req.query('order');
+  if (order !== undefined && order !== 'chart') return c.json(fail('invalid chart order'), 400);
   const countryCode = country.toLowerCase();
-  const tracks = await cached(`charts:trending:${countryCode}`, CACHE_TTL_MS.charts, () =>
-    itunes.fetchTopSongs(countryCode, 10),
+  const tracks = await cached(`charts:most-played:${countryCode}`, CACHE_TTL_MS.charts, () =>
+    itunes.fetchTopSongs(countryCode),
   );
   if (!tracks) return catalogUnavailable(c);
+
+  let ranked = tracks;
+  if (!order) {
+    const playable = tracks.filter((track) => track.previewUrl && track.durationMs);
+    ranked = [...playable, ...tracks.filter((track) => !track.previewUrl || !track.durationMs)];
+  }
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-trending-${countryCode}`]);
-  return c.json(ok(tracks));
+  return c.json(ok(ranked.slice(0, 10)));
 });
 
 // GET /catalog/charts/new-releases?country=us
