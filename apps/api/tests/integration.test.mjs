@@ -450,3 +450,61 @@ test('ranks genre tracks for distinct time windows and features genres by listen
   assert.ok(featured.data.some(({ slug }) => slug === 'country'));
   assert.equal(new Set(featured.data.map(({ slug }) => slug)).size, 6);
 });
+
+test('paginates regional song and album charts in provider order and ranks artists from all chart songs', async (t) => {
+  const vnSongs = Array.from({ length: 25 }, (_, index) => ({
+    id: String(3100 + index),
+    name: `Song ${index}`,
+    artistName: [0, 2, 22].includes(index) ? 'First Artist' : [1, 3, 23].includes(index) ? 'Second Artist' : `Artist ${index}`,
+    artworkUrl100: 'https://example.test/100x100bb.jpg',
+  }));
+  const usSongs = [{ id: '4100', name: 'US First', artistName: 'US Artist' }];
+  const vietnamAlbums = [
+    { id: '5100', name: 'Most Played Album', artistName: 'First Artist', releaseDate: '2023-03-04' },
+    { id: '5101', name: 'Most Recent Album', artistName: 'Second Artist', releaseDate: '2026-03-04' },
+  ];
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    requested.push(url);
+    if (url.pathname.endsWith('/songs.json')) {
+      assert.match(url.pathname, /\/most-played\/100\/songs\.json$/);
+      return Response.json({ feed: { results: url.pathname.includes('/vn/') ? vnSongs : usSongs } });
+    }
+    if (url.pathname.endsWith('/albums.json')) return Response.json({ feed: { results: vietnamAlbums } });
+    assert.equal(url.pathname, '/lookup');
+    const songs = url.searchParams.get('country') === 'vn' ? vnSongs : usSongs;
+    const ids = url.searchParams.get('id').split(',');
+    return Response.json({ results: songs.filter(({ id }) => ids.includes(id)).reverse().map(({ id, name, artistName }) => ({
+      wrapperType: 'track', kind: 'song', trackId: Number(id), trackName: name, artistName,
+      artistId: artistName === 'First Artist' ? 901 : 902,
+    })) });
+  });
+
+  const base = '/catalog/charts/rankings';
+  const first = await request('GET', `${base}?kind=songs&country=VN`, 200);
+  const more = await request('GET', `${base}?kind=songs&country=vn&offset=20`, 200);
+  const us = await request('GET', `${base}?kind=songs&country=us`, 200);
+  assert.deepEqual(first.data.items.map(({ id }) => id), vnSongs.slice(0, 20).map(({ id }) => id));
+  assert.deepEqual(more.data.items.map(({ id }) => id), vnSongs.slice(20).map(({ id }) => id));
+  assert.equal(first.data.nextOffset, 20);
+  assert.equal(more.data.nextOffset, null);
+  assert.equal(first.data.total, 25);
+  assert.equal(us.data.items[0].id, '4100');
+
+  const albums = await request('GET', `${base}?kind=albums&country=vn`, 200);
+  const recent = await request('GET', '/catalog/charts/new-releases?country=vn', 200);
+  assert.deepEqual(albums.data.items.map(({ id }) => id), ['5100', '5101']);
+  assert.deepEqual(recent.data.map(({ id }) => id), ['5101', '5100']);
+
+  const artists = await request('GET', `${base}?kind=artists&country=vn`, 200);
+  assert.deepEqual(artists.data.items.slice(0, 2).map(({ name, chartSongs, artistId }) => [name, chartSongs, artistId]), [
+    ['First Artist', 3, '901'],
+    ['Second Artist', 3, '902'],
+  ]);
+  assert.equal(requested.filter((url) => url.pathname.includes('/vn/') && url.pathname.endsWith('/songs.json')).length, 1);
+  assert.equal(requested.filter((url) => url.pathname.endsWith('/albums.json')).length, 1);
+  assert.ok(requested.filter((url) => url.pathname === '/lookup').every((url) => url.searchParams.get('id').split(',').length <= 20));
+  await request('GET', `${base}?kind=songs&country=zz`, 400);
+  await request('GET', `${base}?kind=songs&country=vn&offset=21`, 400);
+});

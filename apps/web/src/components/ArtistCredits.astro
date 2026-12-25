@@ -4,10 +4,11 @@ import { getDisplayArtists } from '../lib/artist-display';
 interface Props {
   name: string;
   artistId?: string;
+  country?: string;
 }
 
-const { name, artistId } = Astro.props;
-const artists = getDisplayArtists(name, artistId);
+const { name, artistId, country } = Astro.props;
+const artists = getDisplayArtists(name, artistId, country);
 ---
 
 <span>

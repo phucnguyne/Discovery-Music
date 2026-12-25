@@ -23,8 +23,8 @@ function releaseTime(track: Track) {
   return Date.parse(track.releaseDate ?? '') || 0;
 }
 
-export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, offset: number) {
-  const tracks = await cached(`artist-songs:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(artistId));
+export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, offset: number, country = 'us') {
+  const tracks = await cached(`artist-songs:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(artistId, country));
   if (!tracks) return null;
   const plays = sort === 'popular' && tracks.length > 0 ? await artistListenCounts(artistId) : {};
   const sorted = [...tracks].sort((a, b) => {

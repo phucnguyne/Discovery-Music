@@ -1,6 +1,14 @@
 // packages/validation/src/index.ts
 import { z } from 'zod';
-import { ARTIST_TRACK_SORTS, DEFAULT_GENRE_PERIOD, GENRE_PERIODS } from '@music/types';
+import { APPLE_MUSIC_STOREFRONTS, ARTIST_TRACK_SORTS, DEFAULT_GENRE_PERIOD, GENRE_PERIODS, MUSIC_CHART_KINDS, MUSIC_CHART_LIMIT, MUSIC_CHART_PAGE_SIZE } from '@music/types';
+
+export const storefrontQuerySchema = z.string().regex(/^[a-z]{2}$/i).toLowerCase().default('us');
+
+export const musicChartQuerySchema = z.object({
+  kind: z.enum(MUSIC_CHART_KINDS).default('songs'),
+  country: storefrontQuerySchema.refine((country) => APPLE_MUSIC_STOREFRONTS.includes(country)),
+  offset: z.coerce.number().int().min(0).max(MUSIC_CHART_LIMIT - MUSIC_CHART_PAGE_SIZE).multipleOf(MUSIC_CHART_PAGE_SIZE),
+});
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(1, 'q is required').max(200),

@@ -1,14 +1,16 @@
 ---
 import { api } from '../../lib/api';
 import { MusicApiError } from '@music/api-client';
+import { readStorefront, withStorefront } from '../../lib/storefront';
 
+const country = readStorefront(Astro.url.searchParams.get('country'));
 const name = Astro.url.searchParams.get('name')?.trim() ?? '';
 if (!name) return Astro.redirect('/404');
 
 async function getArtistDestination(artistName: string): Promise<string> {
   try {
-    const artist = await api.resolveArtist(artistName);
-    return `/artist/${encodeURIComponent(artist.id)}`;
+    const artist = await api.resolveArtist(artistName, country);
+    return withStorefront(`/artist/${encodeURIComponent(artist.id)}`, country);
   } catch (error) {
     if (error instanceof MusicApiError && error.status === 404) {
       return `/search?q=${encodeURIComponent(artistName)}`;

@@ -7,15 +7,17 @@ import VinylArt from '../../components/VinylArt.astro';
 import { api } from '../../lib/api';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
+import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
 
 const { id } = Astro.params;
+const country = readStorefront(Astro.url.searchParams.get('country'));
 if (!id) return Astro.redirect('/404');
 
 let result: Awaited<ReturnType<typeof api.album>> | null = null;
 try {
-  result = await api.album(id);
+  result = await api.album(id, country);
 } catch (err) {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
@@ -39,7 +41,7 @@ const albumBackHref =
 const hasSearchReturn = returnFrom === 'search' && Boolean(searchQuery);
 const albumBackLabel = hasSearchReturn ? 'search' : album.artistId ? 'artist' : 'home';
 const artistHref = album.artistId
-  ? `/artist/${album.artistId}${searchQuery ? `?from=search&q=${encodeURIComponent(searchQuery)}` : ''}`
+  ? withStorefront(`/artist/${album.artistId}${searchQuery ? `?from=search&q=${encodeURIComponent(searchQuery)}` : ''}`, country)
   : undefined;
 ---
 
@@ -47,7 +49,7 @@ const artistHref = album.artistId
   title={`${album.title} album`}
   description={`Explore ${album.title} by ${album.artistName}, view the tracklist and play available previews.`}
 >
-  <TopBar eyebrow="Album" title={album.title} backHref={albumBackHref} backLabel={albumBackLabel} />
+  <TopBar eyebrow="Album" title={album.title} backHref={album.artistId && !hasSearchReturn ? withStorefront(albumBackHref, country) : albumBackHref} backLabel={albumBackLabel} />
 
   <section class="album-hero">
     <VinylArt src={album.coverUrl} alt={`${album.title} artwork`} size={150} ring={false} priority />
@@ -83,6 +85,7 @@ const artistHref = album.artistId
               album={t.albumTitle}
               artwork={t.coverUrl}
               trackId={t.id}
+              country={country}
               previewUrl={t.previewUrl}
               durationMs={t.durationMs}
             />

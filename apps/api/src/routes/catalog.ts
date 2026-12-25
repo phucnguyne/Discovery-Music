@@ -11,11 +11,14 @@ import {
   artistNameSchema,
   albumIdSchema,
   trackIdSchema,
+  storefrontQuerySchema,
+  musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS } from '@music/config';
 import { artistTrackPage, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cached } from '../lib/cache.js';
 import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreTrackPage } from '../lib/genre-ranking.js';
+import { musicChart, recentChartAlbums } from '../lib/music-charts.js';
 import { findGenre, listGenres } from '../lib/genres.js';
 import * as itunes from '../lib/itunes-provider.js';
 import { withinRateLimit, clientIp } from '../lib/rate-limit.js';
@@ -142,15 +145,13 @@ catalog.get('/charts/trending', async (c) => {
   const order = c.req.query('order');
   if (order !== undefined && order !== 'chart') return c.json(fail('invalid chart order'), 400);
   const countryCode = country.toLowerCase();
-  const tracks = await cached(`charts:most-played:${countryCode}`, CACHE_TTL_MS.charts, () =>
-    itunes.fetchTopSongs(countryCode),
-  );
-  if (!tracks) return catalogUnavailable(c);
+  const chart = await musicChart('songs', countryCode, 0);
+  if (chart?.kind !== 'songs') return catalogUnavailable(c);
 
-  let ranked = tracks;
+  let ranked = chart.items;
   if (!order) {
-    const playable = tracks.filter((track) => track.previewUrl && track.durationMs);
-    ranked = [...playable, ...tracks.filter((track) => !track.previewUrl || !track.durationMs)];
+    const playable = chart.items.filter((track) => track.previewUrl && track.durationMs);
+    ranked = [...playable, ...chart.items.filter((track) => !track.previewUrl || !track.durationMs)];
   }
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-trending-${countryCode}`]);
   return c.json(ok(ranked.slice(0, 10)));
@@ -161,12 +162,25 @@ catalog.get('/charts/new-releases', async (c) => {
   const country = c.req.query('country') ?? 'us';
   if (!/^[a-z]{2}$/i.test(country)) return c.json(fail('invalid country code'), 400);
   const countryCode = country.toLowerCase();
-  const albums = await cached(`charts:new-releases:${countryCode}`, CACHE_TTL_MS.charts, () =>
-    itunes.fetchTopAlbums(countryCode, 10),
-  );
+  const albums = await recentChartAlbums(countryCode);
   if (!albums) return catalogUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-new-releases-${countryCode}`]);
   return c.json(ok(albums));
+});
+
+catalog.get('/charts/rankings', async (c) => {
+  const parsed = musicChartQuerySchema.safeParse({
+    kind: c.req.query('kind'),
+    country: c.req.query('country'),
+    offset: c.req.query('offset') ?? '0',
+  });
+  if (!parsed.success) return c.json(fail('invalid chart query'), 400);
+
+  const { kind, country, offset } = parsed.data;
+  const chart = await musicChart(kind, country, offset);
+  if (!chart) return catalogUnavailable(c);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-charts', `charts-trending-${country}`]);
+  return c.json(ok(chart));
 });
 
 catalog.get('/charts/favorites', async (c) => {
@@ -181,7 +195,9 @@ catalog.get('/tracks/:id', async (c) => {
   if (!parsed.success) return c.json(fail('invalid track id'), 400);
   const { id } = parsed.data;
 
-  const tracks = await cached(`track:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id]));
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
+  const tracks = await cached(`track:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id], country.data));
   if (!tracks) return catalogUnavailable(c);
 
   const track = tracks.find((result) => result.id === id);
@@ -266,9 +282,11 @@ catalog.get('/artists/resolve', async (c) => {
     return c.json(fail(parsed.error.issues[0]?.message ?? 'invalid artist name'), 400);
   }
 
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
   const { name } = parsed.data;
-  const artist = await cached(`artist-name:${name.toLocaleLowerCase()}`, CACHE_TTL_MS.artist, async () => {
-    const candidates = await itunes.searchArtists(name, 20);
+  const artist = await cached(`artist-name:${country.data}:${name.toLocaleLowerCase()}`, CACHE_TTL_MS.artist, async () => {
+    const candidates = await itunes.searchArtists(name, 20, country.data);
     const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase();
     return candidates?.find((candidate) => normalize(candidate.name) === normalize(name)) ?? null;
   });
@@ -297,13 +315,15 @@ catalog.get('/artists/:id', async (c) => {
   if (!query.success) return c.json(fail('invalid track sort'), 400);
   const { id } = parsed.data;
   const { sort } = query.data;
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
 
   const [profile, trackPage] = await Promise.all([
-    cached(`artist-profile:${id}`, CACHE_TTL_MS.artist, async () => {
-      const [artist, albums] = await Promise.all([itunes.lookupArtist(id), itunes.lookupArtistAlbums(id, 200)]);
+    cached(`artist-profile:${country.data}:${id}`, CACHE_TTL_MS.artist, async () => {
+      const [artist, albums] = await Promise.all([itunes.lookupArtist(id, country.data), itunes.lookupArtistAlbums(id, 200, country.data)]);
       return artist !== null && albums ? { artist: artist ?? null, albums } : null;
     }),
-    artistTrackPage(id, sort, 0),
+    artistTrackPage(id, sort, 0, country.data),
   ]);
 
   if (!profile || !trackPage) return catalogUnavailable(c);
@@ -329,7 +349,9 @@ catalog.get('/artists/:id/tracks', async (c) => {
 
   const { id } = parsedId.data;
   const { offset, sort } = parsedQuery.data;
-  const page = await artistTrackPage(id, sort, offset);
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
+  const page = await artistTrackPage(id, sort, offset, country.data);
   if (!page) return catalogUnavailable(c);
   setArtistCache(c, id, sort);
   return c.json(ok(page));
@@ -344,7 +366,9 @@ catalog.get('/albums/:id', async (c) => {
   if (!parsed.success) return c.json(fail('invalid album id'), 400);
   const { id } = parsed.data;
 
-  const result = await cached(`album:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupAlbum(id, 200));
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
+  const result = await cached(`album:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupAlbum(id, 200, country.data));
 
   if (!result) return c.json(fail('album not found'), 404);
   setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-albums', `album-${id}`]);

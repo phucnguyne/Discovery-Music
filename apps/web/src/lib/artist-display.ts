@@ -1,9 +1,11 @@
+import { withStorefront } from './storefront';
+
 export interface DisplayArtist {
   name: string;
   href: string;
 }
 
-export function getDisplayArtists(artistName: string, artistId?: string): DisplayArtist[] {
+export function getDisplayArtists(artistName: string, artistId?: string, country?: string): DisplayArtist[] {
   const names = artistName
     .split(/\s*(?:,|&| and )\s*/i)
     .map((name) => name.trim())
@@ -11,8 +13,11 @@ export function getDisplayArtists(artistName: string, artistId?: string): Displa
 
   return names.map((name, index) => ({
     name,
-    href: index === 0 && artistId
-      ? `/artist/${encodeURIComponent(artistId)}`
-      : `/artist/resolve?name=${encodeURIComponent(name)}`,
+    href: withStorefront(
+      index === 0 && artistId
+        ? `/artist/${encodeURIComponent(artistId)}`
+        : `/artist/resolve?name=${encodeURIComponent(name)}`,
+      country,
+    ),
   }));
 }

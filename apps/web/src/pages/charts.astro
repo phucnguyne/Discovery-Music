@@ -2,69 +2,189 @@
 import Layout from '../layouts/Layout.astro';
 import TopBar from '../components/TopBar.astro';
 import SectionHeader from '../components/SectionHeader.astro';
-import TrackRow from '../components/TrackRow.astro';
-import type { FavoriteChartTrack, Track } from '@music/types';
+import ChartEntries from '../components/ChartEntries.astro';
+import { MUSIC_CHART_PAGE_SIZE, type FavoriteChartTrack, type MusicChartPage } from '@music/types';
 import { api } from '../lib/api';
 import { setPublicCatalogCache } from '../lib/cache';
+import { chartHref, chartStorefronts, chartViewFromParams, type ChartView } from '../lib/chart-view';
 
 export const prerender = false;
 
-const favorites = Astro.url.searchParams.get('view') === 'favorites';
-const heading = favorites ? 'Most favorited on Discovery Music' : 'Top songs on Apple Music';
-const description = favorites
-  ? 'See the songs saved by the most Discovery Music listeners.'
-  : 'Explore the most-played songs on Apple Music in the United States.';
+const { kind, country, offset } = chartViewFromParams(Astro.url.searchParams);
+const favorites = kind === 'favorites';
+const region = chartStorefronts.find((item) => item.country === country)?.label ?? country.toUpperCase();
+const headings: Record<ChartView, string> = {
+  songs: 'Top songs on Apple Music',
+  albums: 'Top albums on Apple Music',
+  artists: 'Trending artists',
+  favorites: 'Most favorited on Discovery Music',
+};
+const views = [
+  { kind: 'songs', label: 'Songs' },
+  { kind: 'albums', label: 'Albums' },
+  { kind: 'artists', label: 'Artists' },
+  { kind: 'favorites', label: 'Most favorited' },
+] as const;
 
-let tracks: (Track & Partial<Pick<FavoriteChartTrack, 'favoriteCount'>>)[] = [];
-let unavailable = false;
+let page: MusicChartPage | { kind: 'favorites'; items: FavoriteChartTrack[]; offset: 0; total: number; nextOffset: null } | null = null;
 try {
-  tracks = favorites ? await api.favoriteChart() : await api.trending('chart');
-  if (favorites) {
+  if (kind === 'favorites') {
+    const items = await api.favoriteChart();
+    page = { kind, items, offset: 0, total: items.length, nextOffset: null };
     setPublicCatalogCache(Astro.response.headers, 60, ['chart-favorites'], 120);
   } else {
-    setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', 'charts-trending-us']);
+    page = await api.musicChart(kind, country, offset);
+    setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', `charts-trending-${country}`]);
   }
 } catch {
-  unavailable = true;
   Astro.response.status = 503;
   Astro.response.headers.set('Cache-Control', 'no-store');
 }
 ---
 
-<Layout title={favorites ? 'Most favorited songs' : 'Music charts'} description={description}>
+<Layout title={favorites ? 'Most favorited songs' : `Music charts in ${region}`}>
   <TopBar title="Charts" backHref="/" backLabel="home" />
 
-  <nav class="chart-views" aria-label="Chart views">
-    <a class:list={['pill', { 'is-active': !favorites }]} href="/charts" aria-current={!favorites ? 'page' : undefined}>Trending</a>
-    <a class:list={['pill', { 'is-active': favorites }]} href="/charts?view=favorites" aria-current={favorites ? 'page' : undefined}>Most favorited</a>
-  </nav>
+  <div class="chart-toolbar">
+    <nav class="chart-views" aria-label="Chart views">
+      {views.map((view) => (
+        <a
+          class:list={['pill', { 'is-active': kind === view.kind }]}
+          href={chartHref(view.kind, country)}
+          aria-current={kind === view.kind ? 'page' : undefined}
+        >{view.label}</a>
+      ))}
+    </nav>
+    {!favorites && (
+      <form class="chart-storefront" action="/charts" method="get">
+        {kind !== 'songs' && <input type="hidden" name="view" value={kind} />}
+        <label for="chart-country">Country or region</label>
+        <select id="chart-country" name="country" data-chart-country>
+          {chartStorefronts.map((storefront) => (
+            <option value={storefront.country} selected={storefront.country === country}>{storefront.label}</option>
+          ))}
+        </select>
+        <noscript><button class="pill" type="submit">View chart</button></noscript>
+      </form>
+    )}
+  </div>
 
-  <section class="section">
-    <SectionHeader title={heading} eyebrow={favorites ? undefined : 'United States'} />
-    {unavailable
+  <section class="section" data-chart-results>
+    <SectionHeader title={headings[kind]} eyebrow={favorites ? undefined : region} />
+    {kind === 'artists' && <p class="chart-note">Ranked by the number of songs in this region’s Apple Music Top 100. Ties use the highest song rank.</p>}
+    {page && !favorites && page.items.length > 0 && (
+      <p class="chart-note" data-chart-range data-first-rank={page.offset + 1}>
+        Showing {page.offset + 1}–{page.offset + page.items.length} of {page.total}
+      </p>
+    )}
+    {!page
       ? <p class="empty-state" role="alert">We couldn’t load this chart. Please try again shortly.</p>
-      : tracks.length > 0
-        ? <div class="chart-tracks">
-            {tracks.map((track, index) => <TrackRow
-              index={index + 1}
-              title={track.title}
-              artist={track.artistName}
-              artistId={track.artistId}
-              genre={track.genre}
-              album={track.albumTitle}
-              artwork={track.coverUrl}
-              trackId={track.id}
-              previewUrl={track.previewUrl}
-              durationMs={track.durationMs}
-              favoriteCount={track.favoriteCount}
-            />)}
-          </div>
-        : <p class="empty-state">{favorites ? 'No songs have been favorited yet.' : 'No trending songs are available right now.'}</p>
+      : page.items.length > 0
+        ? <ChartEntries page={page} country={favorites ? undefined : country} />
+        : <p class="empty-state">{favorites ? 'No songs have been favorited yet.' : 'There are no chart entries for this selection.'}</p>
     }
+    {page && !favorites && (
+      <div class="chart-pagination">
+        {offset > 0 && (
+          <a class="pill" href={chartHref(kind, country, offset - MUSIC_CHART_PAGE_SIZE)}>Previous page</a>
+        )}
+        {page.nextOffset !== null && (
+          <a class="pill" href={chartHref(kind, country, page.nextOffset)} data-chart-more data-astro-reload>
+            Load more {kind}
+          </a>
+        )}
+      </div>
+    )}
+    <p class="visually-hidden" role="status" data-chart-status></p>
+    <p class="chart-error" role="alert" data-chart-error hidden></p>
   </section>
 </Layout>
 
+<script>
+  import { syncFavoriteButtons } from '../lib/favorite-button.client';
+
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLSelectElement && target.hasAttribute('data-chart-country')) target.form?.requestSubmit();
+  });
+
+  document.addEventListener('click', async (event) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('[data-chart-more]') : null;
+    const results = link?.closest('[data-chart-results]');
+    const list = results?.querySelector<HTMLOListElement>('[data-chart-list]');
+    if (!link || !results || !list) return;
+
+    event.preventDefault();
+    if (results.getAttribute('aria-busy') === 'true') return;
+    const status = results.querySelector('[data-chart-status]');
+    const error = results.querySelector<HTMLElement>('[data-chart-error]');
+    results.setAttribute('aria-busy', 'true');
+    link.setAttribute('aria-disabled', 'true');
+    if (error) error.hidden = true;
+
+    try {
+      const url = new URL(link.href);
+      url.pathname = '/charts/entries';
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('chart page unavailable');
+      const entry = new DOMParser().parseFromString(await response.text(), 'text/html')
+        .querySelector<HTMLOListElement>('[data-chart-list]');
+      if (!entry) throw new Error('chart page missing');
+      if (!results.isConnected) return;
+
+      const existing = new Set([...list.children].map((item) => item.getAttribute('data-chart-entry')));
+      const rows = [...entry.children].filter((item) => !existing.has(item.getAttribute('data-chart-entry')));
+      list.append(...rows);
+      syncFavoriteButtons(rows.flatMap((item) => [...item.querySelectorAll<HTMLButtonElement>('[data-favorite-button]')]));
+
+      const range = results.querySelector<HTMLElement>('[data-chart-range]');
+      const first = Number(range?.dataset.firstRank);
+      if (range && Number.isFinite(first)) range.textContent = `Showing ${first}–${first + list.children.length - 1} of ${entry.dataset.total}`;
+      if (status) status.textContent = rows.length > 0 ? `Loaded ${rows.length} more chart entries.` : 'The chart has updated.';
+      if (document.activeElement === link) rows[0]?.querySelector<HTMLElement>('a')?.focus({ preventScroll: true });
+
+      if (entry.dataset.nextOffset) {
+        url.pathname = '/charts';
+        url.searchParams.set('offset', entry.dataset.nextOffset);
+        link.href = url.href;
+      } else {
+        link.hidden = true;
+      }
+    } catch {
+      if (error) {
+        error.textContent = 'Could not load more entries. Please try again.';
+        error.hidden = false;
+      }
+    } finally {
+      results.removeAttribute('aria-busy');
+      link.removeAttribute('aria-disabled');
+    }
+  });
+</script>
+
 <style>
-  .chart-views { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chart-tracks { display: grid; gap: 2px; }
+  .chart-toolbar, .chart-views, .chart-storefront, .chart-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .chart-toolbar { justify-content: space-between; gap: 14px; }
+  .chart-storefront label { color: var(--ash); font-size: 0.82rem; }
+  .chart-storefront select {
+    max-width: min(100%, 210px);
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-s);
+    background: var(--ink-raised);
+    color: var(--paper);
+    font: inherit;
+    font-size: 0.86rem;
+  }
+
+  .chart-note { margin: 0 0 12px; color: var(--ash); font-size: 0.84rem; }
+  .chart-pagination { justify-content: center; margin: 20px 0; }
+  .chart-pagination [hidden] { display: none; }
+  .chart-pagination [aria-disabled='true'] { opacity: 0.6; cursor: wait; }
+  .chart-error { color: var(--danger); margin-top: 10px; text-align: center; }
+
+  @media (max-width: 600px) {
+    .chart-storefront { width: 100%; }
+  }
 </style>
