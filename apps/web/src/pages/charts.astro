@@ -1,0 +1,48 @@
+---
+import Layout from '../layouts/Layout.astro';
+import TopBar from '../components/TopBar.astro';
+import TrackRow from '../components/TrackRow.astro';
+import { api } from '../lib/api';
+import { setPublicCatalogCache } from '../lib/cache';
+
+export const prerender = false;
+
+let tracks: Awaited<ReturnType<typeof api.favoriteChart>> = [];
+let unavailable = false;
+try {
+  tracks = await api.favoriteChart();
+  setPublicCatalogCache(Astro.response.headers, 60, ['chart-favorites'], 120);
+} catch {
+  unavailable = true;
+  Astro.response.status = 503;
+  Astro.response.headers.set('Cache-Control', 'no-store');
+}
+---
+
+<Layout title="Most favorited songs" description="See the songs saved by the most Discovery Music listeners.">
+  <TopBar eyebrow="Charts" title="Most favorited on Discovery Music" backHref="/" backLabel="home" />
+  {unavailable
+    ? <p class="empty-state" role="alert">We couldn’t load the chart. Please try again shortly.</p>
+    : tracks.length > 0
+      ? <div class="chart-tracks">
+          {tracks.map((track, index) => <TrackRow
+            index={index + 1}
+            title={track.title}
+            artist={track.artistName}
+            artistId={track.artistId}
+            genre={track.genre}
+            album={track.albumTitle}
+            artwork={track.coverUrl}
+            trackId={track.id}
+            previewUrl={track.previewUrl}
+            durationMs={track.durationMs}
+            favoriteCount={track.favoriteCount}
+          />)}
+        </div>
+      : <p class="empty-state">The chart fills up as listeners save their favorite songs.</p>
+  }
+</Layout>
+
+<style>
+  .chart-tracks { display: grid; gap: 2px; }
+</style>

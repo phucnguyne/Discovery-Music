@@ -1,6 +1,7 @@
 ---
 import { ClientRouter } from 'astro:transitions';
 import Sidebar from '../components/Sidebar.astro';
+import KeyboardShortcuts from '../components/KeyboardShortcuts.astro';
 import MusicPlayer from '../components/react/MusicPlayer';
 import NowPlayingPanel from '../components/react/NowPlayingPanel';
 import AddToPlaylistMenu from '../components/react/Addtoplaylistmenu';
@@ -60,6 +61,7 @@ const canonicalUrl = siteUrl ? new URL(Astro.url.pathname, siteUrl).toString() :
       <NowPlayingPanel client:load transition:persist />
     </div>
     <MusicPlayer client:load transition:persist />
+    <KeyboardShortcuts />
     <AddToPlaylistMenu client:idle transition:persist />
     <script>
       import '../lib/playing-indicator.client';

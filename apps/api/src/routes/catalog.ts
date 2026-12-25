@@ -1,19 +1,21 @@
 // apps/api/src/routes/catalog.ts
 import { Hono, type Context } from 'hono';
-import type { ApiResult, ArtistProfile, SearchResults, Track } from '@music/types';
+import type { Album, ApiResult, Artist, Track } from '@music/types';
 import {
   searchQuerySchema,
   searchTracksQuerySchema,
   artistTracksQuerySchema,
   genreSlugSchema,
+  genreTracksQuerySchema,
   artistIdSchema,
   artistNameSchema,
   albumIdSchema,
   trackIdSchema,
 } from '@music/validation';
 import { CACHE_TTL_MS } from '@music/config';
+import { artistTrackPage, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cached } from '../lib/cache.js';
-import { findGenre } from '../lib/genres.js';
+import { findGenre, listGenres } from '../lib/genres.js';
 import * as itunes from '../lib/itunes-provider.js';
 import { withinRateLimit, clientIp } from '../lib/rate-limit.js';
 
@@ -44,24 +46,46 @@ function catalogUnavailable(c: Context) {
   return c.json(fail('The music catalog is temporarily unavailable. Please try again.'), 503);
 }
 
-const genreTrackRequests = new Map<string, Promise<Track[] | null>>();
-
 async function loadGenreTrackPage({ slug, terms }: { slug: string; terms: string[] }, offset: number) {
-  const request = genreTrackRequests.get(slug) ??
-    cached(`genre-tracks:${slug}`, CACHE_TTL_MS.charts, () => itunes.searchTracksByTerms(terms))
-      .finally(() => genreTrackRequests.delete(slug));
-  genreTrackRequests.set(slug, request);
-
-  const tracks = (await request) ?? [];
+  const tracks = await cached(`genre-tracks:${slug}`, CACHE_TTL_MS.charts, () => itunes.searchTracksByTerms(terms));
+  if (!tracks) return null;
   const end = offset + 10;
   return { tracks: tracks.slice(offset, end), hasMore: tracks.length > end };
 }
 
+function normalizeSearch(q: string) {
+  return q.normalize('NFC').toLowerCase().replace(/\s+/g, ' ');
+}
+
+async function searchSongsAndArtists(q: string) {
+  return Promise.all([
+    cached(`search:songs:${q}`, CACHE_TTL_MS.search, () => itunes.searchTracks(q, 16)),
+    cached(`search:artists:${q}`, CACHE_TTL_MS.search, () => itunes.searchArtists(q, 6)),
+  ]);
+}
+
+function withArtistCovers(artists: Artist[], tracks: Track[], albums: Album[] = []) {
+  const covers = new Map<string, string>();
+  for (const item of [...tracks, ...albums]) {
+    if (item.artistId && item.coverUrl && !covers.has(item.artistId)) covers.set(item.artistId, item.coverUrl);
+  }
+  return artists.map((artist) => ({ ...artist, coverUrl: covers.get(artist.id) }));
+}
+
+catalog.use('/search/*', limitSearch);
+
+async function limitSearch(c: Context, next: () => Promise<void>) {
+  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
+    return c.json(fail('too many searches, slow down a moment'), 429);
+  }
+  await next();
+}
+
 /** Catalog responses are public and can be cached at Vercel's CDN. Cache
  * tags let operators invalidate stale provider data without waiting for TTL. */
-function setCacheHeader(c: Context, ttlMs: number, tags: string[] = ['catalog']) {
+function setCacheHeader(c: Context, ttlMs: number, tags: string[] = ['catalog'], staleOverride?: number) {
   const seconds = Math.floor(ttlMs / 1000);
-  const staleSeconds = Math.max(seconds * 4, 3600);
+  const staleSeconds = staleOverride ?? Math.max(seconds * 4, 3600);
   c.header('Cache-Control', `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${staleSeconds}`);
   c.header('Vercel-CDN-Cache-Control', `public, s-maxage=${seconds}, stale-while-revalidate=${staleSeconds}`);
   c.header('Vercel-Cache-Tag', tags.join(','));
@@ -69,36 +93,36 @@ function setCacheHeader(c: Context, ttlMs: number, tags: string[] = ['catalog'])
 
 // GET /catalog/search?q=...
 catalog.get('/search', async (c) => {
-  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
-    return c.json(fail('too many searches, slow down a moment'), 429);
-  }
-
   const parsed = searchQuerySchema.safeParse({ q: c.req.query('q') });
-  if (!parsed.success) {
-    return c.json(fail(parsed.error.issues[0]?.message ?? 'invalid query'), 400);
-  }
-  const { q } = parsed.data;
+  if (!parsed.success) return c.json(fail(parsed.error.issues[0]?.message ?? 'invalid query'), 400);
+  const q = normalizeSearch(parsed.data.q);
+  const [[tracks, artists], albums] = await Promise.all([
+    searchSongsAndArtists(q),
+    cached(`search:albums:${q}`, CACHE_TTL_MS.search, () => itunes.searchAlbums(q, 8)),
+  ]);
 
-  const results = await cached<SearchResults | null>(`search:${q}`, CACHE_TTL_MS.search, async () => {
-    const [tracks, albums, artists] = await Promise.all([
-      itunes.searchTracks(q, 16),
-      itunes.searchAlbums(q, 8),
-      itunes.searchArtists(q, 6),
-    ]);
-    return tracks && albums && artists ? { tracks, albums, artists } : null;
-  });
-
-  if (!results) return searchUnavailable(c);
+  if (!tracks || !artists || !albums) return searchUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.search, ['catalog-search']);
-  return c.json(ok(results));
+  return c.json(ok({ tracks, albums, artists: withArtistCovers(artists, tracks, albums) }));
+});
+
+catalog.get('/search/suggestions', async (c) => {
+  const parsed = searchQuerySchema.safeParse({ q: c.req.query('q') });
+  if (!parsed.success) return c.json(fail(parsed.error.issues[0]?.message ?? 'invalid query'), 400);
+  if (parsed.data.q.length < 2) return c.json(ok({ tracks: [], artists: [] }));
+
+  const [tracks, artists] = await searchSongsAndArtists(normalizeSearch(parsed.data.q));
+  if (!tracks && !artists) return searchUnavailable(c);
+  if (tracks && artists) setCacheHeader(c, CACHE_TTL_MS.search, ['catalog-search']);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({
+    tracks: tracks?.slice(0, 5) ?? [],
+    artists: withArtistCovers(artists?.slice(0, 4) ?? [], tracks ?? []),
+  }));
 });
 
 // GET /catalog/search/tracks?q=...&offset=10
 catalog.get('/search/tracks', async (c) => {
-  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
-    return c.json(fail('too many searches, slow down a moment'), 429);
-  }
-
   const parsed = searchTracksQuerySchema.safeParse({
     q: c.req.query('q'),
     offset: c.req.query('offset') ?? '0',
@@ -106,7 +130,8 @@ catalog.get('/search/tracks', async (c) => {
   if (!parsed.success) {
     return c.json(fail(parsed.error.issues[0]?.message ?? 'invalid query'), 400);
   }
-  const { q, offset } = parsed.data;
+  const { offset } = parsed.data;
+  const q = normalizeSearch(parsed.data.q);
   const result = await cached(`search-tracks:${q}:${offset}`, CACHE_TTL_MS.search, () =>
     itunes.searchTracksPage(q, offset, 10),
   );
@@ -142,6 +167,13 @@ catalog.get('/charts/new-releases', async (c) => {
   return c.json(ok(albums));
 });
 
+catalog.get('/charts/favorites', async (c) => {
+  const tracks = await favoriteChart();
+  if (!tracks) return catalogUnavailable(c);
+  setCacheHeader(c, RANKING_TTL_MS, ['chart-favorites'], 120);
+  return c.json(ok(tracks));
+});
+
 catalog.get('/tracks/:id', async (c) => {
   const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
   if (!parsed.success) return c.json(fail('invalid track id'), 400);
@@ -157,6 +189,12 @@ catalog.get('/tracks/:id', async (c) => {
   return c.json(ok(track));
 });
 
+catalog.get('/genres', async (c) => {
+  const { genres, expanded } = await listGenres();
+  setCacheHeader(c, expanded ? CACHE_TTL_MS.charts : CACHE_TTL_MS.search, ['catalog-genres']);
+  return c.json(ok(genres));
+});
+
 // GET /catalog/genres/:slug
 catalog.get('/genres/:slug/tracks', async (c) => {
   if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
@@ -164,7 +202,7 @@ catalog.get('/genres/:slug/tracks', async (c) => {
   }
 
   const parsedGenre = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
-  const parsedQuery = artistTracksQuerySchema.safeParse({
+  const parsedQuery = genreTracksQuerySchema.safeParse({
     offset: c.req.query('offset') ?? '0',
   });
   if (!parsedGenre.success) return c.json(fail('invalid genre'), 400);
@@ -172,10 +210,11 @@ catalog.get('/genres/:slug/tracks', async (c) => {
     return c.json(fail(parsedQuery.error.issues[0]?.message ?? 'invalid offset'), 400);
   }
 
-  const genre = findGenre(parsedGenre.data.slug);
+  const genre = await findGenre(parsedGenre.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
   const { offset } = parsedQuery.data;
   const page = await loadGenreTrackPage(genre, offset);
+  if (!page) return catalogUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   return c.json(ok(page));
 });
@@ -184,7 +223,7 @@ catalog.get('/genres/:slug', async (c) => {
   const parsed = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
   if (!parsed.success) return c.json(fail('invalid genre'), 400);
 
-  const genre = findGenre(parsed.data.slug);
+  const genre = await findGenre(parsed.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
 
   const [page, albums] = await Promise.all([
@@ -192,6 +231,7 @@ catalog.get('/genres/:slug', async (c) => {
     cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8)),
   ]);
 
+  if (!page) return catalogUnavailable(c);
   setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [] }));
 });
@@ -215,49 +255,60 @@ catalog.get('/artists/resolve', async (c) => {
   return c.json(ok(artist));
 });
 
-// GET /catalog/artists/:id
-catalog.get('/artists/:id', async (c) => {
-  const parsed = artistIdSchema.safeParse({ id: c.req.param('id') });
-  if (!parsed.success) return c.json(fail('invalid artist id'), 400);
-  const { id } = parsed.data;
-
-  const profile = await cached<ArtistProfile | null>(`artist:${id}`, CACHE_TTL_MS.artist, async () => {
-    const [artist, albums, trackPage] = await Promise.all([
-      itunes.lookupArtist(id),
-      itunes.lookupArtistAlbums(id, 200),
-      itunes.lookupArtistTopTracks(id, 0, 10),
-    ]);
-    if (!artist) return null;
-    return {
-      artist,
-      albums,
-      topTracks: trackPage.tracks,
-      hasMoreTopTracks: trackPage.hasMore,
-    };
-  });
-
-  if (!profile) return c.json(fail('artist not found'), 404);
-  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
-  return c.json(ok(profile));
+catalog.get('/artists/artwork', async (c) => {
+  const ids = c.req.query('ids')?.split(',') ?? [];
+  if (ids.length < 1 || ids.length > 6 || ids.some((id) => !/^\d{1,20}$/.test(id))) {
+    return c.json(fail('provide up to six numeric artist ids'), 400);
+  }
+  const uniqueIds = [...new Set(ids)].sort();
+  const artwork = await cached(`artist-artwork:${uniqueIds.join(',')}`, CACHE_TTL_MS.artist, () => itunes.lookupArtistArtwork(uniqueIds));
+  if (!artwork) return catalogUnavailable(c);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists']);
+  return c.json(ok(artwork));
 });
 
-// GET /catalog/artists/:id/tracks?offset=10
+catalog.get('/artists/:id', async (c) => {
+  const parsed = artistIdSchema.safeParse({ id: c.req.param('id') });
+  const query = artistTracksQuerySchema.safeParse({ offset: 0, sort: c.req.query('sort') });
+  if (!parsed.success) return c.json(fail('invalid artist id'), 400);
+  if (!query.success) return c.json(fail('invalid track sort'), 400);
+  const { id } = parsed.data;
+  const { sort } = query.data;
+
+  const [profile, trackPage] = await Promise.all([
+    cached(`artist-profile:${id}`, CACHE_TTL_MS.artist, async () => {
+      const [artist, albums] = await Promise.all([itunes.lookupArtist(id), itunes.lookupArtistAlbums(id, 200)]);
+      return artist !== null && albums ? { artist: artist ?? null, albums } : null;
+    }),
+    artistTrackPage(id, sort, 0),
+  ]);
+
+  if (!profile || !trackPage) return catalogUnavailable(c);
+  if (!profile.artist) return c.json(fail('artist not found'), 404);
+  setArtistCache(c, id, sort);
+  return c.json(ok({ ...profile, topTracks: trackPage.tracks, hasMoreTopTracks: trackPage.hasMore }));
+});
+
+function setArtistCache(c: Context, id: string, sort: string) {
+  const tags = ['catalog-artists', `artist-${id}`];
+  if (sort === 'popular') setCacheHeader(c, RANKING_TTL_MS, tags, 120);
+  else setCacheHeader(c, CACHE_TTL_MS.artist, tags);
+}
+
 catalog.get('/artists/:id/tracks', async (c) => {
   const parsedId = artistIdSchema.safeParse({ id: c.req.param('id') });
   const parsedQuery = artistTracksQuerySchema.safeParse({
     offset: c.req.query('offset') ?? '0',
+    sort: c.req.query('sort'),
   });
   if (!parsedId.success) return c.json(fail('invalid artist id'), 400);
-  if (!parsedQuery.success) {
-    return c.json(fail(parsedQuery.error.issues[0]?.message ?? 'invalid offset'), 400);
-  }
+  if (!parsedQuery.success) return c.json(fail(parsedQuery.error.issues[0]?.message ?? 'invalid query'), 400);
 
   const { id } = parsedId.data;
-  const { offset } = parsedQuery.data;
-  const page = await cached(`artist-tracks:${id}:${offset}`, CACHE_TTL_MS.artist, () =>
-    itunes.lookupArtistTopTracks(id, offset, 10),
-  );
-  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
+  const { offset, sort } = parsedQuery.data;
+  const page = await artistTrackPage(id, sort, offset);
+  if (!page) return catalogUnavailable(c);
+  setArtistCache(c, id, sort);
   return c.json(ok(page));
 });
 

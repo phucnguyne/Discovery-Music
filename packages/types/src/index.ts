@@ -9,7 +9,11 @@ export interface Artist {
   name: string;
   genre?: string;
   profileUrl?: string;
+  coverUrl?: string;
 }
+
+export const ARTIST_TRACK_SORTS = ['popular', 'recent', 'oldest', 'title'] as const;
+export type ArtistTrackSort = typeof ARTIST_TRACK_SORTS[number];
 
 export interface Album {
   id: string;
@@ -101,6 +105,9 @@ export interface SearchResults {
   albums: Album[];
   artists: Artist[];
 }
+
+export type SearchSuggestions = Pick<SearchResults, 'tracks' | 'artists'>;
+export type FavoriteChartTrack = Track & { favoriteCount: number };
 
 export interface ArtistProfile {
   artist: Artist;

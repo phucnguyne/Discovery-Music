@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { OPEN_QUEUE_EVENT, PLAY_STATE_EVENT, PLAY_TRACK_EVENT, TOGGLE_PLAY_EVENT, type PlayTrackDetail } from '../../lib/events';
 import { api } from '../../lib/api';
+import { ignoresShortcut } from '../../lib/keyboard';
 import { thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
 
@@ -27,7 +28,6 @@ export default function MusicPlayer() {
   const [autoplayNext, setAutoplayNext] = useState(true);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef<number | null>(null);
   const waveformRef = useRef<HTMLDivElement>(null);
 
   // Set up the <audio> element once. Deliberately NOT routed through the Web
@@ -164,50 +164,30 @@ export default function MusicPlayer() {
     return () => window.removeEventListener(PLAY_TRACK_EVENT, handler as EventListener);
   }, []);
 
-  // Drive the visualizer independently of React renders for maximum performance and stability.
   useEffect(() => {
-    let active = true;
+    const audio = audioRef.current;
+    const bars = waveformRef.current?.querySelectorAll('span');
+    if (!audio || !bars || !isPlaying || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-    function tickVisualizer() {
-      if (!active) return;
-      const audio = audioRef.current;
-      const container = waveformRef.current;
-      
-      if (container) {
-        const children = container.children;
-        if (!audio || audio.paused) {
-          for (let i = 0; i < children.length; i++) {
-            if (children[i].tagName === 'SPAN') {
-              (children[i] as HTMLElement).style.height = '4px';
-            }
-          }
-        } else {
-          const t = audio.currentTime;
-          let spanIdx = 0;
-          for (let i = 0; i < children.length; i++) {
-            if (children[i].tagName === 'SPAN') {
-              const phase = spanIdx * 0.35;
-              const wave =
-                Math.sin(t * 6 + phase) * 0.5 +
-                Math.sin(t * 11 + phase * 1.7) * 0.3 +
-                Math.sin(t * 2.3 + phase * 0.4) * 0.2;
-              const h = 6 + (wave * 0.5 + 0.5) * 26;
-              (children[i] as HTMLElement).style.height = `${h}px`;
-              spanIdx++;
-            }
-          }
-        }
-      }
-      rafRef.current = requestAnimationFrame(tickVisualizer);
+    let frame: number;
+    function draw() {
+      const time = audio?.currentTime ?? 0;
+      bars?.forEach((bar, index) => {
+        const phase = index * 0.35;
+        const wave = Math.sin(time * 6 + phase) * 0.5 +
+          Math.sin(time * 11 + phase * 1.7) * 0.3 +
+          Math.sin(time * 2.3 + phase * 0.4) * 0.2;
+        bar.style.height = `${6 + (wave * 0.5 + 0.5) * 26}px`;
+      });
+      frame = requestAnimationFrame(draw);
     }
 
-    rafRef.current = requestAnimationFrame(tickVisualizer);
-
+    frame = requestAnimationFrame(draw);
     return () => {
-      active = false;
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      cancelAnimationFrame(frame);
+      bars.forEach((bar) => bar.style.removeProperty('height'));
     };
-  }, []);
+  }, [isPlaying]);
 
   // Broadcast our true play state so vinyls can spin/pause in sync.
   useEffect(() => {
@@ -233,6 +213,34 @@ export default function MusicPlayer() {
       audio.play().then(() => setIsPlaying(true)).catch(() => setError('Playback was blocked — tap play again.'));
     }
   }
+
+  useEffect(() => {
+    if (!current) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    function handlePlaybackShortcut(event: KeyboardEvent) {
+      if (ignoresShortcut(event)) return;
+      if (event.key === ' ') {
+        if (event.target instanceof Element && event.target.closest('a, button, summary, [role="button"]')) return;
+        event.preventDefault();
+        if (!event.repeat) togglePlay();
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const step = event.key === 'ArrowLeft' ? -1 : 1;
+        if (event.shiftKey) {
+          if (!event.repeat && queueRef.current.length > 1) playAtIndex(queueIndexRef.current + step);
+        } else if (audio && Number.isFinite(audio.duration)) {
+          const time = Math.min(audio.duration, Math.max(0, audio.currentTime + step * 5));
+          audio.currentTime = time;
+          setProgress(time);
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handlePlaybackShortcut);
+    return () => window.removeEventListener('keydown', handlePlaybackShortcut);
+  });
 
   function seek(e: React.ChangeEvent<HTMLInputElement>) {
     const audio = audioRef.current;

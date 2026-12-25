@@ -8,6 +8,10 @@ import type {
   Album,
   Artist,
   ArtistProfile,
+  ArtistTrackSort,
+  FavoriteChartTrack,
+  Genre,
+  SearchSuggestions,
   ListeningEvent,
   RecentlyPlayedTrack,
   FavoriteTrack,
@@ -67,13 +71,19 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
 
   return {
     search: (q: string) => request<SearchResults>(`/catalog/search?q=${encodeURIComponent(q)}`),
+    suggestions: (q: string, signal?: AbortSignal) =>
+      request<SearchSuggestions>(`/catalog/search/suggestions?q=${encodeURIComponent(q)}`, { signal, credentials: 'omit' }),
+    artistArtwork: (ids: string[], signal?: AbortSignal) =>
+      request<Record<string, string>>(`/catalog/artists/artwork?ids=${ids.join(',')}`, { signal, credentials: 'omit' }),
     searchTracks: (q: string, offset: number) =>
       request<{ tracks: Track[]; hasMore: boolean }>(
         `/catalog/search/tracks?q=${encodeURIComponent(q)}&offset=${offset}`,
       ),
     trending: () => request<Track[]>('/catalog/charts/trending'),
+    favoriteChart: () => request<FavoriteChartTrack[]>('/catalog/charts/favorites'),
     newReleases: () => request<Album[]>('/catalog/charts/new-releases'),
     track: (id: string) => request<Track>(`/catalog/tracks/${encodeURIComponent(id)}`),
+    genres: () => request<Genre[]>('/catalog/genres'),
     genre: (slug: string) => request<{
       genre: { slug: string; label: string };
       tracks: Track[];
@@ -86,12 +96,13 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       request<{ tracks: Track[]; hasMore: boolean }>(
         `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}`,
       ),
-    artist: (id: string) => request<ArtistProfile>(`/catalog/artists/${encodeURIComponent(id)}`),
+    artist: (id: string, sort: ArtistTrackSort = 'popular') =>
+      request<ArtistProfile>(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`),
     resolveArtist: (name: string) =>
       request<Artist>(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`),
-    artistTracks: (id: string, offset: number) =>
+    artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular') =>
       request<{ tracks: Track[]; hasMore: boolean }>(
-        `/catalog/artists/${encodeURIComponent(id)}/tracks?offset=${offset}`,
+        `/catalog/artists/${encodeURIComponent(id)}/tracks?offset=${offset}&sort=${sort}`,
       ),
     album: (id: string) => request<{ album: Album; tracks: Track[] }>(`/catalog/albums/${encodeURIComponent(id)}`),
 

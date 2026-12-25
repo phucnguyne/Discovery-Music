@@ -2,8 +2,8 @@ export function setPublicCatalogCache(
   headers: Headers,
   maxAgeSeconds: number,
   tags: string[],
+  staleSeconds = Math.max(maxAgeSeconds * 4, 3600),
 ) {
-  const staleSeconds = Math.max(maxAgeSeconds * 4, 3600);
   headers.set(
     'Cache-Control',
     `public, max-age=0, s-maxage=${maxAgeSeconds}, stale-while-revalidate=${staleSeconds}`,
