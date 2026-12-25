@@ -44,6 +44,18 @@ export interface Track {
   previewUrl?: string;
 }
 
+export const GENRE_PERIODS = ['week', 'month', 'all'] as const;
+export type GenrePeriod = typeof GENRE_PERIODS[number];
+export const DEFAULT_GENRE_PERIOD: GenrePeriod = 'month';
+
+export type GenreTrack = Track & { playCount: number };
+
+export interface GenreTrackPage {
+  tracks: GenreTrack[];
+  hasMore: boolean;
+  rankingAvailable: boolean;
+}
+
 export interface Genre {
   slug: string;
   label: string;

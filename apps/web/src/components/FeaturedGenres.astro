@@ -1,0 +1,92 @@
+---
+import { GENRES } from '@music/types';
+
+interface Props {
+  variant: 'sidebar' | 'chips';
+}
+
+const { variant } = Astro.props;
+const path = Astro.url.pathname.replace(/\/$/, '');
+---
+
+<ul class:list={['featured-genres', `featured-genres--${variant}`]} data-featured-genres aria-label="Featured genres">
+  {GENRES.slice(0, 6).map(({ slug, label }) => (
+    <li><a href={`/genre/${slug}`} aria-current={path === `/genre/${slug}` ? 'page' : undefined}>{label}</a></li>
+  ))}
+</ul>
+
+<script>
+  import { api } from '../lib/api';
+
+  let recent: ReturnType<typeof api.featuredGenres> | undefined;
+  let refreshAt = 0;
+
+  document.addEventListener('astro:page-load', async () => {
+    const lists = document.querySelectorAll<HTMLUListElement>('[data-featured-genres]');
+    if (lists.length === 0) return;
+    if (!recent || Date.now() >= refreshAt) {
+      recent = api.featuredGenres();
+      refreshAt = Date.now() + 5 * 60_000;
+    }
+    try {
+      const genres = await recent;
+      if (genres.length === 0) return;
+      const path = location.pathname.replace(/\/$/, '');
+      for (const list of lists) {
+        if (!list.isConnected || list.contains(document.activeElement)) continue;
+        list.replaceChildren(...genres.map(({ slug, label }) => {
+          const item = document.createElement('li');
+          const link = document.createElement('a');
+          link.href = `/genre/${encodeURIComponent(slug)}`;
+          link.textContent = label;
+          if (path === link.pathname) link.setAttribute('aria-current', 'page');
+          item.append(link);
+          return item;
+        }));
+      }
+    } catch {
+      refreshAt = Date.now() + 30_000;
+    }
+  });
+</script>
+
+<style>
+  .featured-genres { list-style: none; margin: 0; padding: 0; }
+  .featured-genres--sidebar { display: grid; gap: 2px; }
+
+  .featured-genres--sidebar :global(a) {
+    display: block;
+    padding: 9px 8px;
+    border-inline-start: 2px solid transparent;
+    border-radius: var(--radius-s);
+    color: var(--sb-text-muted);
+    font-size: 0.86rem;
+  }
+
+  .featured-genres--sidebar :global(a:hover),
+  .featured-genres--sidebar :global(a[aria-current='page']) {
+    background: var(--sb-bg-raised);
+    color: var(--sb-text);
+  }
+
+  .featured-genres--sidebar :global(a[aria-current='page']) { border-inline-start-color: var(--amber); }
+
+  .featured-genres--chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  .featured-genres--chips :global(a) {
+    display: inline-flex;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--ash);
+    background: var(--ink-raised);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .featured-genres--chips :global(a:hover),
+  .featured-genres--chips :global(a[aria-current='page']) {
+    color: var(--amber);
+    border-color: var(--amber-dim);
+  }
+</style>

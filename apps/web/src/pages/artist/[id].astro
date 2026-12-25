@@ -73,10 +73,10 @@ const albumHref = (albumId: string) =>
   <form class="artist-sort" action={Astro.url.pathname} method="get">
     {searchQuery && <><input type="hidden" name="from" value="search" /><input type="hidden" name="q" value={searchQuery} /></>}
     <label for="artist-track-sort">Sort tracks</label>
-    <select id="artist-track-sort" name="sort">
+    <select id="artist-track-sort" name="sort" data-artist-sort>
       {ARTIST_TRACK_SORTS.map((value) => <option value={value} selected={value === sort}>{sortLabels[value]}</option>)}
     </select>
-    <button class="pill" type="submit">Apply</button>
+    <noscript><button class="pill" type="submit">Sort</button></noscript>
   </form>
 
   {
@@ -112,6 +112,15 @@ const albumHref = (albumId: string) =>
     }
   </section>
 </Layout>
+
+<script>
+  document.addEventListener('change', (event) => {
+    const select = event.target;
+    if (select instanceof HTMLSelectElement && select.hasAttribute('data-artist-sort')) {
+      select.form?.requestSubmit();
+    }
+  });
+</script>
 
 <style>
   .artist-sort {

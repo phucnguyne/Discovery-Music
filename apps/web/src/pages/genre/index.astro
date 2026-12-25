@@ -1,6 +1,8 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import TopBar from '../../components/TopBar.astro';
+import FeaturedGenres from '../../components/FeaturedGenres.astro';
+import GenreCard from '../../components/GenreCard.astro';
 import { GENRES } from '@music/types';
 
 import { api } from '../../lib/api';
@@ -19,39 +21,32 @@ try {
 
 <Layout title="Music genres" description="Browse songs and albums by genre.">
   <TopBar title="Browse genres" backHref="/" backLabel="home" />
-  <ul class="genre-grid">
-    {genres.map(({ slug, label }) => (
-      <li><a href={`/genre/${slug}`}>{label}<span aria-hidden="true">→</span></a></li>
+  <section class="genre-featured" aria-labelledby="genre-featured-heading">
+    <h2 id="genre-featured-heading">Featured genres</h2>
+    <FeaturedGenres variant="chips" />
+  </section>
+
+  <ul class="genre-grid" aria-label="All genres">
+    {genres.map((genre, index) => (
+      <li><GenreCard genre={genre} eager={index < 5} /></li>
     ))}
   </ul>
 </Layout>
 
 <style>
+  .genre-featured { display: grid; gap: 10px; margin-bottom: 20px; }
+  .genre-featured h2 { margin: 0; font-size: 1rem; }
+
   .genre-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr));
     gap: 14px;
+    margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  .genre-grid a {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 104px;
-    height: 100%;
-    padding: 16px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-m);
-    background: var(--ink-soft);
-    color: var(--paper);
-    font-family: var(--font-display);
-    font-size: 1.13rem;
-    font-weight: 600;
+  @media (min-width: 750px) {
+    .genre-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); }
   }
-
-  .genre-grid a:hover { border-color: var(--amber-dim); background: var(--ink-raised); }
-  .genre-grid span { color: var(--amber); }
 </style>

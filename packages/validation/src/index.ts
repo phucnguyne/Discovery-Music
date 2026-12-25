@@ -1,6 +1,6 @@
 // packages/validation/src/index.ts
 import { z } from 'zod';
-import { ARTIST_TRACK_SORTS } from '@music/types';
+import { ARTIST_TRACK_SORTS, DEFAULT_GENRE_PERIOD, GENRE_PERIODS } from '@music/types';
 
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(1, 'q is required').max(200),
@@ -21,6 +21,7 @@ export const artistTracksQuerySchema = z.object({
 
 export const genreTracksQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(1000).multipleOf(10),
+  period: z.enum(GENRE_PERIODS).default(DEFAULT_GENRE_PERIOD),
 });
 
 export const genreSlugSchema = z.object({
