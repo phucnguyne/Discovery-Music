@@ -372,19 +372,20 @@ API_URL=https://discovery-music-api.vercel.app pnpm test
 
 ## 🚢 Deployment
 
-Deploy the monorepo as **two Vercel projects** so the Astro web app and Hono
-API can scale and be configured independently. Connect the repository to both
-projects and set each project's root directory and framework preset.
+Discovery Music runs on **Vercel**. The Astro web app and the Hono API deploy
+as separate projects from this repository.
 
-| Project | Root directory | Framework | Production URL |
-|---------|----------------|-----------|----------------|
-| Web | `apps/web` | Astro | [Web app](https://discovery-music-web.vercel.app/) |
-| API | `apps/api` | Hono | [API health check](https://discovery-music-api.vercel.app/health) |
+| Vercel project | Root directory | Framework | Production link |
+|----------------|----------------|-----------|-----------------|
+| `discovery-music-web` | `apps/web` | Astro | [Web app](https://discovery-music-web.vercel.app/) |
+| `discovery-music-api` | `apps/api` | Hono | [API health check](https://discovery-music-api.vercel.app/health) |
 
-Both projects use Node.js `22.x`. Vercel deploys `main` to Production, and
-automatic Preview Deployments are disabled. The API bundles its Hono app as
-`dist/src/index.js` with `pnpm --filter @music/api build`. Its `vercel.json`
-sets the output directory to `dist`. The Web project uses the Astro adapter.
+Set the Production Branch to `main` and disable automatic Preview Deployments
+on both projects. Both apps declare Node.js `22.x` in their `package.json`.
+The API bundles its Hono entry point as `dist/src/index.js` with
+`pnpm --filter @music/api build`. The [API configuration](apps/api/vercel.json)
+sets the output directory to `dist`. The
+[web configuration](apps/web/astro.config.mjs) uses the Astro Vercel adapter.
 
 ### Production services and environment
 
@@ -410,9 +411,9 @@ sets the output directory to `dist`. The Web project uses the Astro adapter.
    - `PUBLIC_SITE_URL` — `https://discovery-music-web.vercel.app` for canonical
      and Open Graph URLs.
 
-4. Choose a Vercel function region near the PostgreSQL region. Verify the API
-   `/health` endpoint and the web app after deployment. Update the environment
-   variables to the final custom domains before switching DNS.
+4. Choose a Vercel function region near the PostgreSQL region. Run the
+   [deployment smoke tests](#-validation) after deploying both projects. Update
+   the environment variables to the final custom domains before switching DNS.
 
 ### Rendering and caching
 

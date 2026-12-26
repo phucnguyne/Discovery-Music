@@ -3,6 +3,13 @@
 Astro + React-islands frontend for Music Discovery. See the [root
 README](../../README.md) for the full monorepo architecture.
 
+## Deployment
+
+The `discovery-music-web` Vercel project deploys `apps/web` from `main`.
+Set `PUBLIC_API_BASE_URL` to `https://discovery-music-api.vercel.app` in the
+web project's production environment. See the [monorepo deployment guide](../../README.md#-deployment)
+for the API configuration and smoke tests.
+
 ## Islands architecture, in this app specifically
 
 - Static `.astro` components (`AlbumCard`, `TrackRow`, `Hero`, `Sidebar`,
