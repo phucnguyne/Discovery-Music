@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OPEN_QUEUE_EVENT, PLAY_STATE_EVENT, PLAY_TRACK_EVENT, TOGGLE_PLAY_EVENT, type PlayTrackDetail } from '../../lib/events';
+import { OPEN_QUEUE_EVENT, PLAY_STATE_EVENT, TOGGLE_PLAY_EVENT, dispatchPlayTrack, listenForPlayTrack, type PlayTrackDetail } from '../../lib/events';
 import { api } from '../../lib/api';
 import { ignoresShortcut } from '../../lib/keyboard';
 import { thumbSrc } from '../../lib/format';
@@ -28,6 +28,7 @@ export default function MusicPlayer() {
   const [autoplayNext, setAutoplayNext] = useState(true);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playRequest = useRef(0);
   const waveformRef = useRef<HTMLDivElement>(null);
 
   // Set up the <audio> element once. Deliberately NOT routed through the Web
@@ -107,11 +108,7 @@ export default function MusicPlayer() {
     if (!q.length) return;
     const clamped = ((idx % q.length) + q.length) % q.length;
     const nextTrack = q[clamped];
-    window.dispatchEvent(
-      new CustomEvent(PLAY_TRACK_EVENT, {
-        detail: { ...nextTrack, queue: q, queueIndex: clamped },
-      })
-    );
+    dispatchPlayTrack({ ...nextTrack, queue: q, queueIndex: clamped });
   }, []);
 
 
@@ -125,10 +122,13 @@ export default function MusicPlayer() {
     setProgress(0);
     const audio = audioRef.current;
     if (!audio) return;
+    const request = ++playRequest.current;
+    setDuration(30);
     audio.src = track.previewUrl;
     audio
       .play()
       .then(() => {
+        if (request !== playRequest.current) return;
         setIsPlaying(true);
         // Fire-and-forget, only once playback actually started (not on a
         // merely-queued track) — this single call site covers every way a
@@ -149,20 +149,17 @@ export default function MusicPlayer() {
           });
         }
       })
-      .catch(() => setError('Playback was blocked — tap play again.'));
+      .catch(() => {
+        if (request === playRequest.current) setError('Playback was blocked — tap play again.');
+      });
   }
 
   // Listen for the global "play this track" broadcast from static islands.
-  useEffect(() => {
-    const handler = (e: CustomEvent<PlayTrackDetail>) => {
-      const detail = e.detail;
+  useEffect(() => listenForPlayTrack((detail) => {
       const q = detail.queue && detail.queue.length ? detail.queue : [detail];
       const idx = typeof detail.queueIndex === 'number' ? detail.queueIndex : q.findIndex((t) => t.id === detail.id);
       loadTrack(detail, q, Math.max(idx, 0));
-    };
-    window.addEventListener(PLAY_TRACK_EVENT, handler as EventListener);
-    return () => window.removeEventListener(PLAY_TRACK_EVENT, handler as EventListener);
-  }, []);
+  }), []);
 
   useEffect(() => {
     const audio = audioRef.current;

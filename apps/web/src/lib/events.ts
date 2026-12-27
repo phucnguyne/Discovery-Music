@@ -31,10 +31,26 @@ export interface PlayTrackDetail {
   queueIndex?: number;
 }
 
+let pendingPlay: PlayTrackDetail | undefined;
+
 export function dispatchPlayTrack(detail: PlayTrackDetail) {
+  pendingPlay = detail;
   window.dispatchEvent(new CustomEvent<PlayTrackDetail>(PLAY_TRACK_EVENT, { detail }));
 }
 
+export function listenForPlayTrack(load: (detail: PlayTrackDetail) => void) {
+  const listener = (event: Event) => {
+    pendingPlay = undefined;
+    load((event as CustomEvent<PlayTrackDetail>).detail);
+  };
+  window.addEventListener(PLAY_TRACK_EVENT, listener);
+  if (pendingPlay) {
+    const requested = pendingPlay;
+    pendingPlay = undefined;
+    load(requested);
+  }
+  return () => window.removeEventListener(PLAY_TRACK_EVENT, listener);
+}
 // Same "islands talk through window" pattern as above, but for the "+"
 // button on a track: it doesn't know how to render a playlist picker
 // itself (that needs to fetch the user's playlists, so it needs real

@@ -25,25 +25,38 @@ function topSongsUrl(artist: Artist, country: string) {
 
 export async function fetchAppleArtistTopSongs(artist: Artist, country: string): Promise<Track[] | null> {
   const url = topSongsUrl(artist, country);
-  if (!url) return null;
-
+  let outcome = 'missing_profile_url';
+  let received = 0;
+  let usable = 0;
   try {
+    if (!url) return null;
+    outcome = 'request_failed';
     // Read the public Top Songs page's song metadata in Apple's order.
-    const html = await timeDependency('apple', async () => {
+    const html = await timeDependency('apple', async (): Promise<string | null> => {
       const response = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { Accept: 'text/html' } });
-      return response.ok ? response.text() : '';
+      if (!response.ok) {
+        outcome = response.status === 404 ? 'not_found' : 'http_error';
+        return null;
+      }
+      return response.text();
     });
+    if (html === null) return null;
+    outcome = 'missing_section';
     const payload = html.match(/<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
     if (!payload) return null;
+    outcome = 'invalid_payload';
     const data = JSON.parse(payload) as ArtistPageData;
+    outcome = 'missing_section';
     const section = data.data?.[0]?.data?.sections?.find(({ id }) => id === `${artist.id} - top-songs`);
     if (!Array.isArray(section?.items)) return null;
 
     const tracks = new Map<string, Track>();
     for (const item of section.items) {
       const descriptor = item.contentDescriptor;
+      if (descriptor?.kind !== 'song') continue;
+      received++;
       const id = descriptor?.identifiers?.storeAdamID;
-      if (descriptor?.kind !== 'song' || !id || !/^\d{1,20}$/.test(id) || !item.title || tracks.has(id)) continue;
+      if (!id || !/^\d{1,20}$/.test(id) || !item.title || tracks.has(id)) continue;
 
       const cover = item.artwork?.dictionary?.url;
       tracks.set(id, {
@@ -57,8 +70,12 @@ export async function fetchAppleArtistTopSongs(artist: Artist, country: string):
         viewUrl: descriptor.url?.startsWith('https://music.apple.com/') ? descriptor.url : undefined,
       });
     }
-    return [...tracks.values()];
+    usable = tracks.size;
+    outcome = usable === 0 ? 'empty' : usable < received ? 'partial' : 'available';
+    return usable ? [...tracks.values()] : null;
   } catch {
     return null;
+  } finally {
+    console.info(JSON.stringify({ event: 'apple_top_songs', artistId: artist.id, storefront: country, outcome, received, usable }));
   }
 }

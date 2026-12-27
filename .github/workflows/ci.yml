@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: 22
       - uses: pnpm/action-setup@v6
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -43,6 +43,10 @@ jobs:
         run: pnpm build
       - name: Migrate PGlite and test API flows
         run: pnpm test:integration
+      - name: Install Chromium
+        run: pnpm exec playwright-core install --with-deps chromium
+      - name: Test login, library, catalog and player in Chromium
+        run: pnpm test:browser
       - name: Apply PostgreSQL migrations twice
         env:
           DATABASE_URL: postgresql://music:music@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/music_test

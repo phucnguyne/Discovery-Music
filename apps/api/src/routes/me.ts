@@ -1,6 +1,6 @@
 // apps/api/src/routes/me.ts
 import { Hono } from 'hono';
-import { eq, desc, and, inArray } from 'drizzle-orm';
+import { eq, desc, and, inArray, count, lt, or, sql } from 'drizzle-orm';
 import {
   recordListenSchema,
   updateAccountSchema,
@@ -15,11 +15,12 @@ import type {
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,
+  PlaylistPage,
   PlaylistDetail,
 } from '@music/types';
 import { db } from '../db/client.js';
-import { listeningEvents, favorites, followedArtists, playlists, playlistTracks, users } from '../db/schema.js';
-import { getSessionUserId } from '../lib/session.js';
+import { listeningEvents, favorites, followedArtists, playlists, playlistTracks, refreshTokens, users } from '../db/schema.js';
+import { clearSession, getSessionUserId } from '../lib/session.js';
 import { hashPassword, verifyPassword, toPublicUser } from '../lib/auth.js';
 
 export const me = new Hono();
@@ -64,8 +65,19 @@ me.patch('/', async (c) => {
     updates.displayName = parsed.data.displayName;
   }
 
-  const [updated] = await db.update(users).set(updates).where(eq(users.id, userId)).returning();
+  const updated = await db.transaction(async (tx) => {
+    const [account] = await tx.update(users).set(updates).where(and(
+      eq(users.id, userId),
+      updates.passwordHash ? eq(users.passwordHash, row.passwordHash) : undefined,
+    )).returning();
+    if (account && updates.passwordHash) {
+      await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
+    }
+    return account;
+  });
+  if (!updated && updates.passwordHash) return c.json(err('current password is incorrect'), 401);
   if (!updated) return c.json(err('could not update account'), 500);
+  if (updates.passwordHash) clearSession(c);
 
   return c.json(ok(toPublicUser(updated)));
 });
@@ -326,30 +338,54 @@ me.post('/playlists', async (c) => {
   return c.json(ok(summary), 201);
 });
 
-// GET /me/playlists — every playlist this user owns, newest first, with a
-// track count each (one extra query per playlist — fine at this scale;
-// worth a JOIN+GROUP BY if a user ever has hundreds of playlists).
+// The unpaginated response remains available to older clients.
 me.get('/playlists', async (c) => {
   const userId = await getSessionUserId(c);
   if (!userId) return c.json(err('not signed in'), 401);
 
-  const rows = await db.query.playlists.findMany({
-    where: eq(playlists.userId, userId),
-    orderBy: [desc(playlists.createdAt)],
-  });
+  const rawLimit = c.req.query('limit');
+  const cursor = c.req.query('cursor');
+  const paginated = rawLimit !== undefined || cursor !== undefined;
+  const limit = Number(rawLimit ?? 20);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) return c.json(err('invalid playlist limit'), 400);
+  const [cursorTime, cursorId] = cursor?.split('~') ?? [];
+  const cursorDate = new Date(cursorTime ?? '');
+  if (cursor !== undefined && (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z~[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(cursor)
+    || !cursorTime || !cursorId || !Number.isFinite(cursorDate.getTime())
+    || cursorDate.toISOString() !== cursorTime.replace(/\.(\d{3})\d{3}Z$/, '.$1Z')
+  )) return c.json(err('invalid playlist cursor'), 400);
 
-  const summaries: PlaylistSummary[] = await Promise.all(
-    rows.map(async (row) => {
-      const tracks = await db.query.playlistTracks.findMany({ where: eq(playlistTracks.playlistId, row.id) });
-      return {
-        id: row.id,
-        name: row.name,
-        createdAt: row.createdAt.toISOString(),
-        trackCount: tracks.length,
-      };
-    }),
-  );
-  return c.json(ok(summaries));
+  const cursorTimestamp = sql`${cursorTime}::timestamptz`;
+  const selection = db.select({ id: playlists.id, name: playlists.name, createdAt: playlists.createdAt })
+    .from(playlists)
+    .where(and(eq(playlists.userId, userId), cursorId ? or(
+      lt(playlists.createdAt, cursorTimestamp),
+      and(eq(playlists.createdAt, cursorTimestamp), lt(playlists.id, cursorId)),
+    ) : undefined))
+    .orderBy(desc(playlists.createdAt), desc(playlists.id));
+  const page = (paginated ? selection.limit(limit + 1) : selection).as('playlist_page');
+  const rows = await db.select({
+    id: page.id,
+    name: page.name,
+    createdAt: page.createdAt,
+    // PostgreSQL keeps microseconds. JS Date only keeps milliseconds.
+    cursorTime: sql<string>`to_char(${page.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    trackCount: count(playlistTracks.id),
+  }).from(page)
+    .leftJoin(playlistTracks, eq(playlistTracks.playlistId, page.id))
+    .groupBy(page.id, page.name, page.createdAt)
+    .orderBy(desc(page.createdAt), desc(page.id));
+
+  const summaries: PlaylistSummary[] = (paginated ? rows.slice(0, limit) : rows).map((row) => ({
+    id: row.id, name: row.name, createdAt: row.createdAt.toISOString(), trackCount: row.trackCount,
+  }));
+  if (!paginated) return c.json(ok(summaries));
+  const last = rows[limit - 1];
+  return c.json(ok<PlaylistPage>({
+    playlists: summaries,
+    nextCursor: rows.length > limit && last ? `${last.cursorTime}~${last.id}` : null,
+  }));
 });
 
 // DELETE /me/playlists/:id — only the owner can delete it; a stranger's

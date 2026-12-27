@@ -29,6 +29,13 @@
       "when": 1792595078363,
       "tag": "0003_crazy_juggernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798372074271,
+      "tag": "0004_genre_ranking_indexes",
+      "breakpoints": true
     }
   ]
 }

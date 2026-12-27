@@ -4,6 +4,7 @@ import type { SearchSuggestions, Track } from '@music/types';
 import { dispatchPlayTrack } from '../../lib/events';
 import { api } from '../../lib/api';
 import { thumbSrc } from '../../lib/format';
+import { resolveArtistArtwork } from '../../lib/artist-artwork.client';
 
 interface Props {
   resultsPath?: string;
@@ -40,7 +41,14 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
       setLoading(true);
       try {
         const data = await api.suggestions(query, controller.signal);
-        if (!controller.signal.aborted) setResults(data);
+        if (controller.signal.aborted) return;
+        setResults(data);
+        void resolveArtistArtwork(data.artists).then((covers) => {
+          if (controller.signal.aborted) return;
+          setResults({ ...data, artists: data.artists.map((artist) => ({
+            ...artist, coverUrl: covers.get(artist.id) ?? artist.coverUrl,
+          })) });
+        });
       } catch {
         if (!controller.signal.aborted) setError(true);
       } finally {
@@ -165,9 +173,11 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
               {artists.map((artist, index) => (
                 <a key={artist.id} role="option" id={optionId(index)} aria-selected={activeIndex === index}
                   tabIndex={-1} href={`/artist/${artist.id}?from=search&q=${encodeURIComponent(query)}`}>
-                  {artist.coverUrl
-                    ? <img src={thumbSrc(artist.coverUrl)} alt="" width={34} height={34} />
-                    : <span className="searchbar__avatar" aria-hidden="true">{artist.name.slice(0, 1)}</span>}
+                  <span className="searchbar__avatar" aria-hidden="true">
+                    {artist.name.slice(0, 1)}
+                    {artist.coverUrl && <img src={thumbSrc(artist.coverUrl)} alt="" width={34} height={34}
+                      onError={(event) => { event.currentTarget.hidden = true; }} />}
+                  </span>
                   <span className="searchbar__results-title">{artist.name}</span>
                 </a>
               ))}
@@ -235,7 +245,8 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
         }
         .searchbar__results [role="option"]:hover, .searchbar__results [aria-selected="true"] { background: var(--ink-soft); color: var(--paper); }
         .searchbar__results img, .searchbar__avatar { width: 34px; height: 34px; border-radius: 6px; flex: none; object-fit: cover; }
-        .searchbar__avatar { display: grid; place-items: center; color: var(--amber); background: var(--ink-soft); }
+        .searchbar__avatar { position: relative; display: grid; place-items: center; color: var(--amber); background: var(--ink-soft); }
+        .searchbar__avatar img { position: absolute; inset: 0; }
         .searchbar__results-meta { min-width: 0; flex: 1; }
         .searchbar__results-title, .searchbar__results-artist { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .searchbar__results-title { font-size: 0.85rem; font-weight: 600; color: var(--paper); }

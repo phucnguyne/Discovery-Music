@@ -47,6 +47,19 @@ const canonicalUrl = siteUrl ? new URL(Astro.url.pathname, siteUrl).toString() :
     />
     <meta name="generator" content={Astro.generator} />
     <title>{title} · Discovery Music</title>
+    <script is:inline>
+      function captureEarlyPlay(event) {
+        const button = event.target.closest?.('button[data-play-button]');
+        if (!button || button.disabled) return;
+        event.preventDefault();
+        document.querySelector('[data-early-play]')?.removeAttribute('data-early-play');
+        button.setAttribute('data-early-play', '');
+      }
+      document.addEventListener('click', captureEarlyPlay, true);
+      document.addEventListener('musicdisco:play-controls-ready', () => {
+        document.removeEventListener('click', captureEarlyPlay, true);
+      }, { once: true });
+    </script>
     <ClientRouter />
   </head>
   <body>

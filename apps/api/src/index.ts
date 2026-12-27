@@ -4,14 +4,15 @@ import { cors } from 'hono/cors';
 import { compress } from 'hono/compress';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
-import { WEB_ORIGIN } from '@music/config';
+import { env } from './lib/env.js';
+import { checkReadiness } from './lib/readiness.js';
 import { catalog } from './routes/catalog.js';
 import { auth } from './routes/auth.js';
 import { me } from './routes/me.js';
 import { timeCatalogRequest } from './lib/request-timing.js';
 
 const app = new Hono();
-const allowedOrigin = new URL(WEB_ORIGIN).origin;
+const allowedOrigin = new URL(env.webOrigin).origin;
 
 app.use(
   '*',
@@ -87,7 +88,13 @@ app.use('*', async (c, next) => {
   console.log(`${c.req.method} ${c.req.path} ${ms}ms`);
 });
 
-app.get('/health', (c) => c.json({ ok: true, service: '@music/api' }));
+app.get('/health', (c) => c.json({ ok: true, service: '@music/api' }, 200, { 'Cache-Control': 'no-store' }));
+
+app.get('/ready', async (c) => {
+  const dependencies = await checkReadiness();
+  const ok = Object.values(dependencies).every((status) => status !== 'unavailable');
+  return c.json({ ok, dependencies }, ok ? 200 : 503, { 'Cache-Control': 'no-store' });
+});
 
 app.use('/catalog/*', timeCatalogRequest);
 app.route('/catalog', catalog);

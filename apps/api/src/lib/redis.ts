@@ -1,4 +1,5 @@
 import { Redis } from '@upstash/redis';
+import { env } from './env.js';
 
 const url = process.env.UPSTASH_REDIS_REST_URL;
 const token = process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -6,7 +7,7 @@ const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 if (Boolean(url) !== Boolean(token)) {
   throw new Error('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must both be configured');
 }
-if (process.env.NODE_ENV === 'production' && !url) {
+if ((env.nodeEnv === 'production' || process.env.VERCEL_ENV === 'production') && !url) {
   throw new Error('Upstash Redis credentials are required for production rate limiting');
 }
 

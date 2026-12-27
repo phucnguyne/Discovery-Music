@@ -35,8 +35,11 @@ if (!databaseUrl) {
 // eslint-disable-next-line no-console
 console.log(databaseUrl ? '@music/api: using Postgres via DATABASE_URL' : `@music/api: using embedded PGlite at ${pgliteDataDir}`);
 
-export const db = databaseUrl
-  ? drizzlePg(new Pool({ connectionString: databaseUrl }), { schema })
+const pool = databaseUrl ? new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 3_000 }) : undefined;
+pool?.on('error', () => console.warn('@music/api: idle PostgreSQL connection was lost'));
+
+export const db = pool
+  ? drizzlePg(pool, { schema })
   : drizzlePglite(new PGlite(pgliteDataDir), { schema });
 
 // Both drivers expose this same shape, so route code and lib/auth.ts never

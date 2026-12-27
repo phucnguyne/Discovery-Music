@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { MusicApiError } from '@music/api-client';
 import { ADD_TO_PLAYLIST_EVENT, type AddToPlaylistDetail } from '../../lib/events';
@@ -21,6 +21,10 @@ function toTrack(d: AddToPlaylistDetail): Track {
 export default function AddToPlaylistMenu() {
   const [track, setTrack] = useState<AddToPlaylistDetail | null>(null);
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const selection = useRef(0);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [addedTo, setAddedTo] = useState<Set<string>>(new Set());
   const [newName, setNewName] = useState('');
@@ -28,24 +32,56 @@ export default function AddToPlaylistMenu() {
 
   useEffect(() => {
     const handler = ((e: CustomEvent<AddToPlaylistDetail>) => {
+      const request = ++selection.current;
       setTrack(e.detail);
       setPlaylists(null);
+      setCursor(null);
+      setLoadingMore(false);
+      setLoadError(false);
       setNeedsLogin(false);
       setAddedTo(new Set());
       setNewName('');
-      api
-        .playlists()
-        .then(setPlaylists)
-        .catch((err) => {
-          if (err instanceof MusicApiError && err.status === 401) setNeedsLogin(true);
-        });
+      void api.me().then(async (user) => {
+        if (!user) {
+          if (request === selection.current) setNeedsLogin(true);
+          return;
+        }
+        const page = await api.playlistPage();
+        if (request === selection.current) {
+          setPlaylists(page.playlists);
+          setCursor(page.nextCursor);
+        }
+      }).catch((err) => {
+        if (request !== selection.current) return;
+        if (err instanceof MusicApiError && err.status === 401) setNeedsLogin(true);
+        else setLoadError(true);
+      });
     }) as EventListener;
     window.addEventListener(ADD_TO_PLAYLIST_EVENT, handler);
     return () => window.removeEventListener(ADD_TO_PLAYLIST_EVENT, handler);
   }, []);
 
   function close() {
+    selection.current++;
     setTrack(null);
+  }
+
+  async function loadMore() {
+    if (!cursor || loadingMore) return;
+    const request = selection.current;
+    setLoadingMore(true);
+    setLoadError(false);
+    try {
+      const page = await api.playlistPage(cursor);
+      if (request === selection.current) {
+        setPlaylists((rows) => [...(rows ?? []), ...page.playlists]);
+        setCursor(page.nextCursor);
+      }
+    } catch {
+      if (request === selection.current) setLoadError(true);
+    } finally {
+      if (request === selection.current) setLoadingMore(false);
+    }
   }
 
   async function handleAdd(playlistId: string) {
@@ -87,12 +123,13 @@ export default function AddToPlaylistMenu() {
           </p>
         </div>
 
+        {loadError && <p className="atp-modal__empty" role="alert">Could not load playlists. Try again.</p>}
         {needsLogin ? (
           <p className="atp-modal__empty">
             <a href="/login">Log in</a> to save tracks to a playlist.
           </p>
         ) : playlists === null ? (
-          <p className="atp-modal__empty">Loading your playlists…</p>
+          !loadError && <p className="atp-modal__empty">Loading your playlists…</p>
         ) : (
           <>
             {playlists.length === 0 && <p className="atp-modal__empty">No playlists yet — create one below.</p>}
@@ -108,6 +145,11 @@ export default function AddToPlaylistMenu() {
                 </li>
               ))}
             </ul>
+            {cursor && (
+              <button className="atp-list__item" type="button" disabled={loadingMore} onClick={loadMore}>
+                {loadingMore ? 'Loading…' : 'Load more playlists'}
+              </button>
+            )}
 
             <form className="atp-create" onSubmit={handleCreate}>
               <input

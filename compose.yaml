@@ -1,0 +1,39 @@
+services:
+  api:
+    image: discovery-music-api:demo
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      WEB_ORIGIN: http://localhost:4321
+    ports:
+      - "127.0.0.1:4322:4322"
+    volumes:
+      - demo-data:/var/lib/discovery-music
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4322/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 10
+
+  web:
+    image: discovery-music-web:demo
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      INTERNAL_API_BASE_URL: http://api:4322
+    ports:
+      - "127.0.0.1:4321:4321"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4321/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  demo-data:

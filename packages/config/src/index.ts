@@ -23,3 +23,14 @@ export const CACHE_TTL_MS = {
   charts: 15 * 60_000, // 15 min — trending/new-releases move slowly
   artist: 30 * 60_000, // 30 min — artist catalogs rarely change
 } as const;
+
+export const SOURCE_FETCHED_AT_HEADER = 'X-Catalog-Source-Fetched-At';
+export const SOURCE_FRESH_UNTIL_HEADER = 'X-Catalog-Fresh-Until';
+
+export function catalogCacheDirectives(maxAge: number, stale: number, sourceFreshUntil?: number) {
+  const remaining = sourceFreshUntil === undefined ? Infinity : Math.floor((sourceFreshUntil - Date.now()) / 1000);
+  if (remaining <= 0) return null;
+  const age = Math.min(maxAge, remaining);
+  const staleAge = Math.min(stale, remaining - age);
+  return `s-maxage=${age}, stale-while-revalidate=${staleAge}`;
+}

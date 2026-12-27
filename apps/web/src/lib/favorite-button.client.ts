@@ -15,8 +15,8 @@ export function syncFavoriteButtons(buttons: Iterable<HTMLButtonElement>) {
   api.checkFavorites(trackIds).then((favoritedIds) => {
     const favoritedSet = new Set(favoritedIds);
     elements.forEach((btn) => {
-      if (btn.dataset.trackId && favoritedSet.has(btn.dataset.trackId)) {
-        btn.setAttribute('aria-pressed', 'true');
+      if (btn.dataset.trackId && !btn.dataset.favoriteChanged) {
+        btn.setAttribute('aria-pressed', String(favoritedSet.has(btn.dataset.trackId)));
       }
     });
   });
@@ -36,10 +36,17 @@ document.addEventListener('click', async (e) => {
   const trackId = btn.dataset.trackId;
   if (!trackId) return;
 
+  if (!await api.me()) {
+    window.location.href = '/login';
+    return;
+  }
+  if (btn.disabled) return;
+  btn.disabled = true;
   const wasFavorited = btn.getAttribute('aria-pressed') === 'true';
   // Optimistic: flip immediately, revert only if the request fails — a
   // heart toggle should feel instant, not wait on a round trip.
   btn.setAttribute('aria-pressed', String(!wasFavorited));
+  btn.dataset.favoriteChanged = 'true';
 
   try {
     if (wasFavorited) {
@@ -62,5 +69,7 @@ document.addEventListener('click', async (e) => {
     if (err instanceof MusicApiError && err.status === 401) {
       window.location.href = '/login';
     }
+  } finally {
+    btn.disabled = false;
   }
 });

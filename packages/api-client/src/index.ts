@@ -21,6 +21,7 @@ import type {
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,
+  PlaylistPage,
   PlaylistDetail,
   SearchResults,
   Track,
@@ -109,17 +110,25 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       request<GenreTrackPage & { genre: Genre; albums: Album[] }>(
         `/catalog/genres/${encodeURIComponent(slug)}?period=${period}`,
       ),
-    genreTracks: (slug: string, offset: number, period: GenrePeriod = DEFAULT_GENRE_PERIOD) =>
+    genreTracks: (slug: string, offset: number, period: GenrePeriod = DEFAULT_GENRE_PERIOD, signal?: AbortSignal) =>
       request<GenreTrackPage>(
         `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}&period=${period}`,
+        { signal },
+      ),
+    genreCatalog: (slug: string, offset = 0) =>
+      request<{ genre: Genre; tracks: Track[]; hasMore: boolean; albums: Album[]; albumsAvailable: boolean }>(
+        `/catalog/genres/${encodeURIComponent(slug)}/catalog?offset=${offset}`,
       ),
     artist: (id: string, sort: ArtistTrackSort = 'popular', country?: string) =>
       request<ArtistProfile>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`, country)),
+    artistProfile: (id: string, country?: string) =>
+      request<Pick<ArtistProfile, 'artist' | 'albums'>>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}/profile`, country)),
     resolveArtist: (name: string, country?: string) =>
       request<Artist>(withStorefront(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`, country)),
-    artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular', country?: string) =>
+    artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular', country?: string, signal?: AbortSignal) =>
       request<{ tracks: Track[]; hasMore: boolean }>(
         withStorefront(`/catalog/artists/${encodeURIComponent(id)}/tracks?offset=${offset}&sort=${sort}`, country),
+        { signal },
       ),
     album: (id: string, country?: string) =>
       request<{ album: Album; tracks: Track[] }>(withStorefront(`/catalog/albums/${encodeURIComponent(id)}`, country)),
@@ -129,6 +138,7 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     login: (input: { email: string; password: string }) =>
       request<User>('/auth/login', { method: 'POST', body: JSON.stringify(input) }),
     logout: () => request<null>('/auth/logout', { method: 'POST' }),
+    session: () => request<User>('/auth/me'),
     /** Never throws — returns null for "not signed in" AND for "couldn't
      * even reach @music/api". This runs from TopBar on every single page,
      * so an API hiccup has to degrade to a logged-out header, not take
@@ -260,6 +270,11 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
 
     playlists: (cookieHeader?: string | null) =>
       request<PlaylistSummary[]>('/me/playlists', cookieHeader ? { headers: { Cookie: cookieHeader } } : undefined),
+    playlistPage: (cursor?: string) => {
+      const params = new URLSearchParams({ limit: '20' });
+      if (cursor) params.set('cursor', cursor);
+      return request<PlaylistPage>(`/me/playlists?${params}`);
+    },
     createPlaylist: (name: string) =>
       request<PlaylistSummary>('/me/playlists', { method: 'POST', body: JSON.stringify({ name }) }),
     deletePlaylist: (playlistId: string) => request<null>(`/me/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE' }),
