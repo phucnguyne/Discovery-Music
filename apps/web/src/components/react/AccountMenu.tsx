@@ -3,14 +3,7 @@ import { api } from '../../lib/api';
 import type { User } from '@music/types';
 
 export default function AccountMenu() {
-  // No server-rendered initial state: apps/api and apps/web are on
-  // different domains in production, so a browser navigating to
-  // apps/web never sends apps/api's session cookie along — Astro's SSR
-  // has no way to know who's logged in. This has to be a client-side
-  // fetch (the browser DOES hold and send apps/api's cookie once it's
-  // asked to, via credentials:'include'), which means every page load
-  // briefly shows "logged out" before this resolves — acceptable
-  // tradeoff for separate web and API deployment origins.
+  // Load the session through /api so public HTML remains shared by the CDN.
   const [user, setUser] = useState<User | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);

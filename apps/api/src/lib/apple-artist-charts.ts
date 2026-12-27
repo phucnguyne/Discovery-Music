@@ -1,4 +1,5 @@
 import type { Artist, Track } from '@music/types';
+import { timeDependency } from './request-timing.js';
 
 interface SongLockup {
   title: string;
@@ -27,11 +28,11 @@ export async function fetchAppleArtistTopSongs(artist: Artist, country: string):
   if (!url) return null;
 
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { Accept: 'text/html' } });
-    if (!response.ok) return null;
-
     // Read the public Top Songs page's song metadata in Apple's order.
-    const html = await response.text();
+    const html = await timeDependency('apple', async () => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(6000), headers: { Accept: 'text/html' } });
+      return response.ok ? response.text() : '';
+    });
     const payload = html.match(/<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i)?.[1];
     if (!payload) return null;
     const data = JSON.parse(payload) as ArtistPageData;

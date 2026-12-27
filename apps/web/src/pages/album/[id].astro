@@ -4,12 +4,15 @@ import TopBar from '../../components/TopBar.astro';
 import SectionHeader from '../../components/SectionHeader.astro';
 import TrackRow from '../../components/TrackRow.astro';
 import VinylArt from '../../components/VinylArt.astro';
-import { api } from '../../lib/api';
+import CatalogRetry from '../../components/CatalogRetry.astro';
+import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const { id } = Astro.params;
 const country = readStorefront(Astro.url.searchParams.get('country'));
@@ -22,35 +25,37 @@ try {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
   }
-  throw err;
+  Astro.response.status = 503;
+  Astro.response.headers.set('Cache-Control', 'no-store');
 }
 
-const { album, tracks } = result;
-setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-albums', `album-${album.id}`]);
+const { album, tracks = [] } = result ?? {};
+if (album) setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-albums', `album-${album.id}`]);
 const playableCount = tracks.filter((t) => t.previewUrl).length;
 const returnFrom = Astro.url.searchParams.get('from');
 const searchQuery = Astro.url.searchParams.get('q')?.trim();
 const albumBackHref =
   returnFrom === 'search' && searchQuery
     ? `/search?q=${encodeURIComponent(searchQuery)}`
-    : album.artistId
+    : album?.artistId
       ? `/artist/${album.artistId}${returnFrom === 'artist' && searchQuery
           ? `?from=search&q=${encodeURIComponent(searchQuery)}`
           : ''}`
       : '/';
 const hasSearchReturn = returnFrom === 'search' && Boolean(searchQuery);
-const albumBackLabel = hasSearchReturn ? 'search' : album.artistId ? 'artist' : 'home';
-const artistHref = album.artistId
+const albumBackLabel = hasSearchReturn ? 'search' : album?.artistId ? 'artist' : 'home';
+const artistHref = album?.artistId
   ? withStorefront(`/artist/${album.artistId}${searchQuery ? `?from=search&q=${encodeURIComponent(searchQuery)}` : ''}`, country)
   : undefined;
 ---
 
 <Layout
-  title={`${album.title} album`}
-  description={`Explore ${album.title} by ${album.artistName}, view the tracklist and play available previews.`}
+  title={album ? `${album.title} album` : 'Album temporarily unavailable'}
+  description={album ? `Explore ${album.title} by ${album.artistName}, view the tracklist and play available previews.` : undefined}
 >
-  <TopBar eyebrow="Album" title={album.title} backHref={album.artistId && !hasSearchReturn ? withStorefront(albumBackHref, country) : albumBackHref} backLabel={albumBackLabel} />
+  <TopBar eyebrow="Album" title={album?.title ?? 'Album temporarily unavailable'} backHref={album?.artistId && !hasSearchReturn ? withStorefront(albumBackHref, country) : albumBackHref} backLabel={albumBackLabel} />
 
+  {album ? <>
   <section class="album-hero">
     <VinylArt src={album.coverUrl} alt={`${album.title} artwork`} size={150} ring={false} priority />
     <div>
@@ -96,6 +101,7 @@ const artistHref = album.artistId
       )
     }
   </section>
+  </> : <CatalogRetry message="We couldn’t load this album right now." />}
 </Layout>
 
 <style>

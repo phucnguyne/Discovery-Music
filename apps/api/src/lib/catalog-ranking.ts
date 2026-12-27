@@ -4,6 +4,7 @@ import type { ArtistTrackSort, FavoriteChartTrack, Track } from '@music/types';
 import { db } from '../db/client.js';
 import { favorites } from '../db/schema.js';
 import { cached } from './cache.js';
+import { timeDependency } from './request-timing.js';
 import { lookupArtist, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
 import { fetchAppleArtistTopSongs } from './apple-artist-charts.js';
 import { enrichSongs } from './music-charts.js';
@@ -42,13 +43,13 @@ export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, o
 
 export function favoriteChart() {
   return cached<FavoriteChartTrack[] | null>('chart:favorites', RANKING_TTL_MS, async () => {
-    const rows = await db
+    const rows = await timeDependency('postgres', () => db
       .select({ trackId: favorites.trackId, favoriteCount: count() })
       .from(favorites)
       .where(sql`${favorites.trackId} ~ '^[0-9]{1,20}$'`)
       .groupBy(favorites.trackId)
       .orderBy(desc(count()), favorites.trackId)
-      .limit(50);
+      .limit(50));
     if (rows.length === 0) return [];
     const ids = rows.map(({ trackId }) => trackId).sort();
     const tracks = await cached(`chart:favorites:metadata:${ids.join(',')}`, CACHE_TTL_MS.artist, () => lookupTracks(ids));

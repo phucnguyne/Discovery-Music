@@ -6,6 +6,7 @@ import { listeningEvents } from '../db/schema.js';
 import { cached } from './cache.js';
 import { GENRE_SLUG_ALIASES, genreNameKey, genreSlugForName, listGenres } from './genres.js';
 import { lookupTracks, searchTracksByTerms } from './itunes-provider.js';
+import { timeDependency } from './request-timing.js';
 
 export const GENRE_RANKING_TTL_MS = 60_000;
 export const FEATURED_GENRES_TTL_MS = 5 * 60_000;
@@ -25,10 +26,10 @@ export async function featuredGenres(): Promise<Genre[]> {
         .from(listeningEvents)
         .where(and(isNotNull(listeningEvents.genre), gte(listeningEvents.playedAt, new Date(Date.now() - 30 * DAY_MS))))
         .as('recent');
-      return db.select({ slug: recent.slug, listeners: countDistinct(recent.userId) })
+      return timeDependency('postgres', () => db.select({ slug: recent.slug, listeners: countDistinct(recent.userId) })
         .from(recent)
         .groupBy(recent.slug)
-        .orderBy(desc(countDistinct(recent.userId)), desc(count()), recent.slug);
+        .orderBy(desc(countDistinct(recent.userId)), desc(count()), recent.slug));
     }),
   ]);
 
@@ -47,7 +48,7 @@ async function rankTracks(genre: Genre, period: GenrePeriod, terms: string[]) {
   const ranked = await cached(`genre-rank:${genre.slug}:${period}`, GENRE_RANKING_TTL_MS, async (): Promise<GenreTrack[]> => {
     const cutoff = period === 'all' ? undefined : new Date(Date.now() - (period === 'week' ? 7 : 30) * DAY_MS);
     const metadata = new Map(tracks.map((track) => [track.id, track]));
-    const counts = await db
+    const counts = await timeDependency('postgres', () => db
       .select({ id: listeningEvents.trackId, plays: count() })
       .from(listeningEvents)
       .where(and(
@@ -60,7 +61,7 @@ async function rankTracks(genre: Genre, period: GenrePeriod, terms: string[]) {
         cutoff ? gte(listeningEvents.playedAt, cutoff) : undefined,
       ))
       .groupBy(listeningEvents.trackId)
-      .orderBy(desc(count()), listeningEvents.trackId);
+      .orderBy(desc(count()), listeningEvents.trackId));
 
     // Include tracks reached from other pages, with Apple metadata verified in one lookup.
     const missingIds = counts.flatMap(({ id }) => id && /^\d{1,20}$/.test(id) && !metadata.has(id) ? [id] : [])

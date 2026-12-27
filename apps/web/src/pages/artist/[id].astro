@@ -6,13 +6,16 @@ import AlbumCard from '../../components/AlbumCard.astro';
 import SearchTracks from '../../components/react/SearchTracks';
 import ArtistFollowButton from '../../components/react/ArtistFollowButton';
 import VinylArt from '../../components/VinylArt.astro';
-import { api } from '../../lib/api';
+import CatalogRetry from '../../components/CatalogRetry.astro';
+import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 import { ARTIST_TRACK_SORTS, type ArtistTrackSort } from '@music/types';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const { id } = Astro.params;
 const country = readStorefront(Astro.url.searchParams.get('country'));
@@ -34,11 +37,11 @@ try {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
   }
-  throw err;
+  Astro.response.status = 503;
 }
 
-const { artist, albums, topTracks, hasMoreTopTracks, topTracksAvailable = true } = profile;
-if (topTracksAvailable) {
+const { artist, albums = [], topTracks = [], hasMoreTopTracks = false, topTracksAvailable = true } = profile ?? {};
+if (artist && topTracksAvailable) {
   setPublicCatalogCache(Astro.response.headers, sort === 'popular' ? 900 : 1800, ['catalog-artists', `artist-${artist.id}`]);
 } else {
   Astro.response.headers.set('Cache-Control', 'no-store');
@@ -53,11 +56,12 @@ const albumHref = (albumId: string) =>
 ---
 
 <Layout
-  title={`${artist.name} artist`}
-  description={`Explore ${artist.name}’s top tracks, albums and music previews on Discovery Music.`}
+  title={artist ? `${artist.name} artist` : 'Artist temporarily unavailable'}
+  description={artist ? `Explore ${artist.name}’s top tracks, albums and music previews on Discovery Music.` : undefined}
 >
-  <TopBar eyebrow="Artist" title={artist.name} backHref={artistBackHref} backLabel="search" />
+  <TopBar eyebrow="Artist" title={artist?.name ?? 'Artist temporarily unavailable'} backHref={artistBackHref} backLabel="search" />
 
+  {artist ? <>
   <section class="artist-hero">
     <VinylArt src={featureArt} alt={`${artist.name} artwork`} size={150} ring={false} priority />
     <div>
@@ -95,9 +99,9 @@ const albumHref = (albumId: string) =>
     ) : (
       <section class="section">
         <SectionHeader title={sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks'} />
-        <p class="empty-state">
-          {topTracksAvailable ? 'No tracks found for this artist.' : 'Apple Music’s top songs are unavailable for this artist right now.'}
-        </p>
+        {topTracksAvailable
+          ? <p class="empty-state">No tracks found for this artist.</p>
+          : <CatalogRetry message="Apple Music’s top songs are unavailable for this artist right now." />}
       </section>
     )
   }
@@ -116,6 +120,7 @@ const albumHref = (albumId: string) =>
       )
     }
   </section>
+  </> : <CatalogRetry message="We couldn’t load this artist right now." />}
 </Layout>
 
 <script>
