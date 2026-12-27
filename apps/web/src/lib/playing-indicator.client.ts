@@ -3,7 +3,7 @@
 // [data-vinyl][data-track-id] element (VinylArt, TrackRow) gets its
 // .is-playing class toggled here, driven purely by the PLAY_TRACK_EVENT
 // broadcast — no framework, no props drilling.
-import { PLAY_TRACK_EVENT, PLAY_STATE_EVENT, TOGGLE_PLAY_EVENT, type PlayTrackDetail, dispatchPlayTrack } from './events';
+import { PLAY_STATE_EVENT, TOGGLE_PLAY_EVENT, type PlayTrackDetail, dispatchPlayTrack } from './events';
 
 let currentPlayingId: string | null = null;
 let currentIsPlaying = false;
@@ -37,14 +37,6 @@ window.addEventListener(PLAY_STATE_EVENT, ((e: CustomEvent<{ id: string; isPlayi
   syncPlayButtons();
 }) as EventListener);
 
-// Also sync immediately when Play is clicked (for responsiveness before React loads)
-window.addEventListener(PLAY_TRACK_EVENT, ((e: CustomEvent<PlayTrackDetail>) => {
-  currentPlayingId = String(e.detail.id);
-  currentIsPlaying = true;
-  syncVinyls();
-  syncPlayButtons();
-}) as EventListener);
-
 // When Astro swaps the DOM during a client-side navigation, new [data-vinyl]
 // elements won't have the .is-playing class. Sync them immediately.
 document.addEventListener('astro:page-load', () => {
@@ -70,7 +62,7 @@ document.addEventListener('click', (e) => {
   // Build a queue from sibling play buttons within the same track-list so
   // the player's next/prev buttons are enabled (they require queue.length ≥ 2).
   const trackList = btn.closest('.track-list');
-  let queue: import('./events').PlayTrackDetail[] | undefined;
+  let queue: PlayTrackDetail[] | undefined;
   let queueIndex: number | undefined;
 
   if (trackList) {
@@ -103,3 +95,8 @@ document.addEventListener('click', (e) => {
     queueIndex,
   });
 });
+
+document.dispatchEvent(new Event('musicdisco:play-controls-ready'));
+const earlyPlay = document.querySelector<HTMLButtonElement>('[data-early-play]');
+earlyPlay?.removeAttribute('data-early-play');
+earlyPlay?.click();

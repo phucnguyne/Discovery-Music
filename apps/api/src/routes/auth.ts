@@ -1,6 +1,6 @@
 // apps/api/src/routes/auth.ts
-import { Hono, type Context } from 'hono';
-import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { eq } from 'drizzle-orm';
 import { signupSchema, loginSchema } from '@music/validation';
 import type { ApiResult } from '@music/types';
@@ -9,17 +9,12 @@ import { users, refreshTokens } from '../db/schema.js';
 import {
   hashPassword,
   verifyPassword,
-  createRefreshToken,
-  createAccessToken,
   hashToken,
   toPublicUser,
-  ACCESS_TOKEN_COOKIE,
   REFRESH_TOKEN_COOKIE,
-  ACCESS_TOKEN_TTL_MS,
-  REFRESH_TOKEN_TTL_MS,
 } from '../lib/auth.js';
 import { withinRateLimit, clientIp } from '../lib/rate-limit.js';
-import { getSessionUserId } from '../lib/session.js';
+import { clearSession, getSessionUserId, refreshSession, startSession } from '../lib/session.js';
 
 export const auth = new Hono();
 
@@ -33,36 +28,6 @@ function ok<T>(data: T): ApiResult<T> {
 }
 function err(error: string): ApiResult<never> {
   return { ok: false, error };
-}
-
-async function startSession(c: Context, userId: string) {
-  const { token, tokenHash } = createRefreshToken();
-  const accessToken = await createAccessToken(userId);
-  
-  await db.insert(refreshTokens).values({
-    userId,
-    tokenHash,
-    expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
-  });
-  
-  const isProd = process.env.NODE_ENV === 'production';
-  const sameSite = isProd ? 'None' as const : 'Lax' as const;
-  
-  setCookie(c, REFRESH_TOKEN_COOKIE, token, {
-    httpOnly: true,
-    secure: isProd,
-    sameSite,
-    path: '/',
-    maxAge: REFRESH_TOKEN_TTL_MS / 1000,
-  });
-  
-  setCookie(c, ACCESS_TOKEN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: isProd,
-    sameSite,
-    path: '/',
-    maxAge: ACCESS_TOKEN_TTL_MS / 1000,
-  });
 }
 
 // POST /auth/signup
@@ -93,7 +58,7 @@ auth.post('/signup', async (c) => {
   const [created] = await db.insert(users).values({ email, passwordHash, displayName }).returning();
   if (!created) return c.json(err('could not create account'), 500);
 
-  await startSession(c, created.id);
+  if (!await startSession(c, created.id, created.passwordHash)) return c.json(err('could not start session'), 500);
   return c.json(ok(toPublicUser(created)), 201);
 });
 
@@ -124,11 +89,10 @@ auth.post('/login', async (c) => {
   }
 
   const valid = await verifyPassword(password, row.passwordHash);
-  if (!valid) {
+  if (!valid || !await startSession(c, row.id, row.passwordHash)) {
     return c.json(err('invalid email or password'), 401);
   }
 
-  await startSession(c, row.id);
   return c.json(ok(toPublicUser(row)));
 });
 
@@ -138,34 +102,13 @@ auth.post('/logout', async (c) => {
   if (token) {
     await db.delete(refreshTokens).where(eq(refreshTokens.tokenHash, hashToken(token)));
   }
-  deleteCookie(c, REFRESH_TOKEN_COOKIE, { path: '/' });
-  deleteCookie(c, ACCESS_TOKEN_COOKIE, { path: '/' });
+  clearSession(c);
   return c.json(ok(null));
 });
 
 // POST /auth/refresh
 auth.post('/refresh', async (c) => {
-  const token = getCookie(c, REFRESH_TOKEN_COOKIE);
-  if (!token) return c.json(err('not signed in'), 401);
-
-  const rt = await db.query.refreshTokens.findFirst({ where: eq(refreshTokens.tokenHash, hashToken(token)) });
-  if (!rt || rt.expiresAt.getTime() < Date.now()) {
-    deleteCookie(c, REFRESH_TOKEN_COOKIE, { path: '/' });
-    deleteCookie(c, ACCESS_TOKEN_COOKIE, { path: '/' });
-    return c.json(err('session expired'), 401);
-  }
-
-  const accessToken = await createAccessToken(rt.userId);
-  const isProd = process.env.NODE_ENV === 'production';
-  
-  setCookie(c, ACCESS_TOKEN_COOKIE, accessToken, {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'None' : ('Lax' as const),
-    path: '/',
-    maxAge: ACCESS_TOKEN_TTL_MS / 1000,
-  });
-
+  if (!await refreshSession(c)) return c.json(err('session expired'), 401);
   return c.json(ok(null));
 });
 

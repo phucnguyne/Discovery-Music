@@ -1,9 +1,9 @@
-import { and, count, countDistinct, desc, eq, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { and, count, countDistinct, desc, gte, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { CACHE_TTL_MS } from '@music/config';
 import { GENRES, type Genre, type GenrePeriod, type GenreTrack } from '@music/types';
 import { db } from '../db/client.js';
-import { listeningEvents } from '../db/schema.js';
-import { cached } from './cache.js';
+import { listeningEvents, listeningGenreKey } from '../db/schema.js';
+import { cached, cachedSource } from './cache.js';
 import { GENRE_SLUG_ALIASES, genreNameKey, genreSlugForName, listGenres } from './genres.js';
 import { lookupTracks, searchTracksByTerms } from './itunes-provider.js';
 import { timeDependency } from './request-timing.js';
@@ -14,9 +14,14 @@ const DAY_MS = 24 * 60 * 60_000;
 const METADATA_BATCH_SIZE = 50;
 const GENRE_PAGE_SIZE = 10;
 
-const rawGenreKey = sql<string>`trim(both '-' from regexp_replace(lower(${listeningEvents.genre}), '[^[:alnum:]]+', '-', 'g'))`;
 const aliases = Object.entries(GENRE_SLUG_ALIASES).map(([name, slug]) => sql`when ${name} then ${slug}`);
-const genreKey = sql<string>`case ${rawGenreKey} ${sql.join(aliases, sql` `)} else ${rawGenreKey} end`;
+const genreKey = sql<string>`case ${listeningGenreKey} ${sql.join(aliases, sql` `)} else ${listeningGenreKey} end`;
+
+function genreKeysForRanking(label: string) {
+  const keys = new Set([genreSlugForName(label), genreNameKey(label)]);
+  return [...new Set([...keys, ...Object.keys(GENRE_SLUG_ALIASES)])].filter((key) =>
+    keys.has(Object.hasOwn(GENRE_SLUG_ALIASES, key) ? GENRE_SLUG_ALIASES[key] : key));
+}
 
 export async function featuredGenres(): Promise<Genre[]> {
   const [catalog, ranked] = await Promise.all([
@@ -42,7 +47,7 @@ export async function featuredGenres(): Promise<Genre[]> {
 }
 
 function catalogTracks(genre: Genre & { terms: string[] }) {
-  return cached(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(genre.terms));
+  return cachedSource(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(genre.terms));
 }
 
 async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePeriod) {
@@ -50,6 +55,7 @@ async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePerio
   if (!tracks) return null;
 
   const ranked = await cached(`genre-rank:${genre.slug}:${period}`, GENRE_RANKING_TTL_MS, async (): Promise<GenreTrack[]> => {
+    // Count recorded signed-in starts, including repeat plays, in rolling UTC windows.
     const cutoff = period === 'all' ? undefined : new Date(Date.now() - (period === 'week' ? 7 : 30) * DAY_MS);
     const metadata = new Map(tracks.map((track) => [track.id, track]));
     const counts = await timeDependency('postgres', () => db
@@ -59,8 +65,7 @@ async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePerio
         isNotNull(listeningEvents.trackId),
         or(
           inArray(listeningEvents.trackId, [...metadata.keys()]),
-          eq(genreKey, genreSlugForName(genre.label)),
-          eq(genreKey, genreNameKey(genre.label)),
+          inArray(listeningGenreKey, genreKeysForRanking(genre.label)),
         ),
         cutoff ? gte(listeningEvents.playedAt, cutoff) : undefined,
       ))
@@ -71,7 +76,7 @@ async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePerio
     const missingIds = counts.flatMap(({ id }) => id && /^\d{1,20}$/.test(id) && !metadata.has(id) ? [id] : [])
       .slice(0, METADATA_BATCH_SIZE).sort();
     if (missingIds.length > 0) {
-      const additionalTracks = await cached(`genre-rank-metadata:${missingIds.join(',')}`, CACHE_TTL_MS.artist, () => lookupTracks(missingIds));
+      const additionalTracks = await cachedSource(`genre-rank-metadata:${missingIds.join(',')}`, CACHE_TTL_MS.artist, () => lookupTracks(missingIds));
       for (const track of additionalTracks ?? []) {
         if (track.genre && genreSlugForName(track.genre) === genre.slug) metadata.set(track.id, track);
       }

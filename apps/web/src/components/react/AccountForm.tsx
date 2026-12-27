@@ -42,7 +42,7 @@ function AccountFormFields({ user }: { user: User }) {
   const [nameStatus, setNameStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [nameError, setNameError] = useState<string | null>(null);
 
-  const [pwStatus, setPwStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [pwStatus, setPwStatus] = useState<'idle' | 'saving' | 'error'>('idle');
   const [pwError, setPwError] = useState<string | null>(null);
 
   async function onSaveName(e: { preventDefault(): void }) {
@@ -66,9 +66,7 @@ function AccountFormFields({ user }: { user: User }) {
     setPwError(null);
     try {
       await api.updateAccount({ currentPassword, newPassword });
-      setPwStatus('saved');
-      setCurrentPassword('');
-      setNewPassword('');
+      window.location.assign('/login');
     } catch (err) {
       setPwStatus('error');
       setPwError(err instanceof MusicApiError ? err.message : 'Something went wrong. Try again.');
@@ -173,7 +171,6 @@ function AccountFormFields({ user }: { user: User }) {
         </label>
 
         {pwStatus === 'error' && pwError && <p className="auth-form__error">{pwError}</p>}
-        {pwStatus === 'saved' && <p className="auth-form__success">Password updated.</p>}
 
         <button
           type="submit"

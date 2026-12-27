@@ -144,6 +144,11 @@ export interface PlaylistDetail {
   tracks: PlaylistTrackItem[];
 }
 
+export interface PlaylistPage {
+  playlists: PlaylistSummary[];
+  nextCursor: string | null;
+}
+
 export interface SearchResults {
   tracks: Track[];
   albums: Album[];

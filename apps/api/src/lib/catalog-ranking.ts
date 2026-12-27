@@ -3,7 +3,7 @@ import { CACHE_TTL_MS } from '@music/config';
 import type { ArtistTrackSort, FavoriteChartTrack, Track } from '@music/types';
 import { db } from '../db/client.js';
 import { favorites } from '../db/schema.js';
-import { cached } from './cache.js';
+import { cached, cachedSource } from './cache.js';
 import { timeDependency } from './request-timing.js';
 import { lookupArtist, lookupArtistAlbums, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
 import { fetchAppleArtistTopSongs } from './apple-artist-charts.js';
@@ -12,11 +12,11 @@ import { enrichSongs } from './music-charts.js';
 export const RANKING_TTL_MS = 60_000;
 
 export function catalogArtist(artistId: string, country: string) {
-  return cached(`artist-identity:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtist(artistId, country));
+  return cachedSource(`artist-identity:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtist(artistId, country));
 }
 
 export function catalogArtistProfile(artistId: string, country: string) {
-  return cached(`artist-profile:v2:${country}:${artistId}`, CACHE_TTL_MS.artist, async () => {
+  return cachedSource(`artist-profile:v2:${country}:${artistId}`, CACHE_TTL_MS.artist, async () => {
     const [artist, albums] = await Promise.all([catalogArtist(artistId, country), lookupArtistAlbums(artistId, 200, country)]);
     return artist !== null && albums ? { artist: artist ?? null, albums } : null;
   });
@@ -29,7 +29,7 @@ function releaseTime(track: Track) {
 export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, offset: number, country = 'us') {
   const end = offset + 10;
   if (sort === 'popular') {
-    const tracks = await cached(`apple-artist-top-songs:${country}:${artistId}`, CACHE_TTL_MS.charts, async () => {
+    const tracks = await cachedSource(`apple-artist-top-songs:${country}:${artistId}`, CACHE_TTL_MS.charts, async () => {
       const artist = await catalogArtist(artistId, country);
       return artist ? fetchAppleArtistTopSongs(artist, country) : null;
     });
@@ -37,7 +37,7 @@ export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, o
     return { tracks: await enrichSongs(tracks.slice(offset, end), country), hasMore: end < tracks.length };
   }
 
-  const tracks = await cached(`artist-songs:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(artistId, country));
+  const tracks = await cachedSource(`artist-songs:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(artistId, country));
   if (!tracks) return null;
   const sorted = [...tracks].sort((a, b) => {
     const newestFirst = releaseTime(b) - releaseTime(a);
@@ -59,7 +59,7 @@ export function favoriteChart() {
       .limit(50));
     if (rows.length === 0) return [];
     const ids = rows.map(({ trackId }) => trackId).sort();
-    const tracks = await cached(`chart:favorites:metadata:${ids.join(',')}`, CACHE_TTL_MS.artist, () => lookupTracks(ids));
+    const tracks = await cachedSource(`chart:favorites:metadata:${ids.join(',')}`, CACHE_TTL_MS.artist, () => lookupTracks(ids));
     if (!tracks) return null;
     const byId = new Map(tracks.map((track) => [track.id, track]));
     return rows.flatMap(({ trackId, favoriteCount }) => {

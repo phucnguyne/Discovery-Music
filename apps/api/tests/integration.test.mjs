@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
 
 const originalDirectory = process.cwd();
 const migrationScript = fileURLToPath(new URL('../src/db/migrate.ts', import.meta.url));
@@ -40,10 +39,7 @@ before(async () => {
 
   const { db } = await import('../src/db/client.ts');
   client = db.$client;
-  const { auth } = await import('../src/routes/auth.ts');
-  const { me } = await import('../src/routes/me.ts');
-  const { catalog } = await import('../src/routes/catalog.ts');
-  app = new Hono().route('/auth', auth).route('/me', me).route('/catalog', catalog);
+  app = (await import('../src/index.ts')).default;
 });
 
 after(async () => {
@@ -88,6 +84,59 @@ test('creates an account, signs in, and updates its profile', async () => {
   assert.equal(updated.data.displayName, 'Updated Listener');
 });
 
+test('revokes access and refresh sessions on every device after a password change', async () => {
+  const email = 'password-change@example.test';
+  const password = 'integration-password-123';
+  const newPassword = 'integration-password-changed-456';
+  const cookie = await signIn(email);
+  const second = await request('POST', '/auth/login', 200, { body: { email, password } });
+  const secondCookies = second.cookies.map((value) => value.split(';', 1)[0]);
+  const [refresh, access] = ['refresh_token=', 'access_token='].map((prefix) => secondCookies.find((value) => value.startsWith(prefix)));
+  await request('GET', '/auth/me', 200, { cookie: access });
+  await request('POST', '/auth/refresh', 200, { cookie: refresh });
+
+  await request('PATCH', '/me', 401, { cookie, body: { currentPassword: 'incorrect', newPassword } });
+  await request('GET', '/auth/me', 200, { cookie });
+  const changed = await request('PATCH', '/me', 200, { cookie, body: { currentPassword: password, newPassword } });
+  assert.equal(changed.cookies.length, 2);
+
+  await request('GET', '/auth/me', 401, { cookie });
+  await request('GET', '/auth/me', 401, { cookie: access });
+  await request('POST', '/auth/refresh', 401, { cookie: refresh });
+  await request('POST', '/auth/login', 401, { body: { email, password } });
+  const signedIn = await request('POST', '/auth/login', 200, { body: { email, password: newPassword } });
+  const session = signedIn.cookies.map((value) => value.split(';', 1)[0]).join('; ');
+  assert.equal((await request('GET', '/auth/me', 200, { cookie: session })).data.email, email);
+});
+
+test('readiness distinguishes a failed database probe from liveness', async (t) => {
+  const ready = await app.request('/ready');
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { ok: true, dependencies: { pglite: 'ready', redis: 'disabled' } });
+  const query = t.mock.method(client, 'query', async () => { throw new Error('database unavailable'); });
+  const unavailable = await app.request('/ready');
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await unavailable.json(), { ok: false, dependencies: { pglite: 'unavailable', redis: 'disabled' } });
+  assert.equal((await app.request('/health')).status, 200);
+  query.mock.restore();
+  assert.equal((await app.request('/ready')).status, 200);
+});
+
+test('requires an external database on Vercel production', () => {
+  const envModule = new URL('../src/lib/env.ts', import.meta.url).href;
+  const result = spawnSync(process.execPath, [
+    '--import', tsx, '--input-type=module', '--eval', `await import(${JSON.stringify(envModule)})`,
+  ], {
+    cwd: tempDirectory,
+    env: { ...process.env, DATABASE_URL: '', VERCEL_ENV: 'production' },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DATABASE_URL is required on Vercel production/);
+});
+
 test('persists favorites, followed artists, listening history, and playlist tracks for the account', async () => {
   const cookie = await signIn('library@example.test');
   await request('GET', '/me/favorites', 401);
@@ -117,6 +166,33 @@ test('persists favorites, followed artists, listening history, and playlist trac
   await request('DELETE', `${playlistRoute}/tracks/${track.trackId}`, 200, { cookie });
   const updated = await request('GET', playlistRoute, 200, { cookie });
   assert.equal(updated.data.playlist.trackCount, 0);
+});
+
+test('paginates playlist summaries with one grouped query and exact counts', async (t) => {
+  const cookie = await signIn('playlist-pages@example.test');
+  const other = await signIn('other-playlist@example.test');
+  const create = async (name, owner) => (await request('POST', '/me/playlists', 201, { cookie: owner, body: { name } })).data;
+  const [one, two, three] = [await create('One', cookie), await create('Two', cookie), await create('Three', cookie)];
+  await create('Other account', other);
+  await client.query("UPDATE playlists SET created_at = CASE name WHEN 'One' THEN '2026-04-01T01:02:03.123001Z'::timestamptz ELSE '2026-04-01T01:02:03.123009Z'::timestamptz END WHERE id = ANY($1::uuid[])", [[one.id, two.id, three.id]]);
+  const add = (id, body) => request('POST', `/me/playlists/${id}/tracks`, 201, { cookie, body });
+  await add(one.id, track);
+  await add(three.id, track);
+  await add(three.id, { ...track, trackId: '102' });
+  await add(three.id, track);
+
+  const queries = t.mock.method(client, 'query');
+  const all = await request('GET', '/me/playlists', 200, { cookie });
+  assert.equal(queries.mock.callCount(), 2); // session lookup plus one playlist query
+  assert.match(queries.mock.calls[1].arguments[0], /count\(.*group by/i);
+  assert.deepEqual(new Map(all.data.map(({ id, trackCount }) => [id, trackCount])), new Map([[one.id, 1], [two.id, 0], [three.id, 2]]));
+
+  const first = await request('GET', '/me/playlists?limit=1', 200, { cookie });
+  const second = await request('GET', `/me/playlists?limit=1&cursor=${encodeURIComponent(first.data.nextCursor)}`, 200, { cookie });
+  const third = await request('GET', `/me/playlists?limit=1&cursor=${encodeURIComponent(second.data.nextCursor)}`, 200, { cookie });
+  assert.equal(third.data.nextCursor, null);
+  assert.deepEqual([first, second, third].flatMap(({ data }) => data.playlists), all.data);
+  await request('GET', '/me/playlists?cursor=invalid', 400, { cookie });
 });
 
 test('interleaves genre keywords and keeps each track once across pages', async (t) => {
@@ -458,6 +534,7 @@ test('uses Apple Music artist ranking for popular sort and keeps favorites count
 
 test('serves the artist profile while Top Songs is unavailable', async (t) => {
   let requestsForSongs = 0;
+  const telemetry = t.mock.method(console, 'info', () => {});
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(input);
     if (url.hostname === 'music.apple.com') {
@@ -466,7 +543,9 @@ test('serves the artist profile while Top Songs is unavailable', async (t) => {
     }
     const results = url.searchParams.get('entity') === 'musicArtist'
       ? [{ wrapperType: 'artist', artistId: 654, artistName: 'Fixture Artist', artistLinkUrl: 'https://music.apple.com/us/artist/fixture/654' }]
-      : [{ wrapperType: 'collection', collectionId: 655, collectionName: 'Fixture Album', artistId: 654, artistName: 'Fixture Artist' }];
+      : url.searchParams.get('entity') === 'song'
+        ? [{ wrapperType: 'track', trackId: 656, trackName: 'Newest Song', artistId: 654, artistName: 'Fixture Artist' }]
+        : [{ wrapperType: 'collection', collectionId: 655, collectionName: 'Fixture Album', artistId: 654, artistName: 'Fixture Artist' }];
     return Response.json({ results });
   });
 
@@ -476,8 +555,40 @@ test('serves the artist profile while Top Songs is unavailable', async (t) => {
   assert.equal(requestsForSongs, 0);
   await request('GET', '/catalog/artists/654/tracks', 503);
   assert.equal(requestsForSongs, 1);
+  assert.deepEqual(JSON.parse(telemetry.mock.calls[0].arguments[0]), {
+    event: 'apple_top_songs', artistId: '654', storefront: 'us', outcome: 'http_error', received: 0, usable: 0,
+  });
+  const newest = await request('GET', '/catalog/artists/654/tracks?sort=recent', 200);
+  assert.equal(newest.data.tracks[0].title, 'Newest Song');
   await request('GET', '/catalog/artists/654/profile', 200);
   assert.equal(requestsForSongs, 1);
+});
+
+test('keeps one source freshness deadline on cache hits and refreshes storefronts independently', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const country = new URL(input).pathname.split('/')[3];
+    calls.push(country);
+    return Response.json({ feed: { results: [{ id: '12', name: `${country}-${calls.length}`, artistName: 'Fixture Artist' }] } });
+  });
+  const getChart = (country) => request('GET', `/catalog/charts/rankings?kind=albums&country=${country}`, 200);
+  const first = await getChart('ca');
+  const fetched = first.headers.get('X-Catalog-Source-Fetched-At');
+  const deadline = first.headers.get('X-Catalog-Fresh-Until');
+  assert.equal(Date.parse(deadline) - Date.parse(fetched), 15 * 60_000);
+  now += 10 * 60_000;
+  const other = await getChart('jp');
+  const hit = await getChart('ca');
+  assert.deepEqual(hit.data, first.data);
+  assert.equal(hit.headers.get('X-Catalog-Source-Fetched-At'), fetched);
+  assert.equal(hit.headers.get('X-Catalog-Fresh-Until'), deadline);
+  assert.match(hit.headers.get('Vercel-CDN-Cache-Control'), /s-maxage=300, stale-while-revalidate=0/);
+  now += 5 * 60_000;
+  assert.notDeepEqual((await getChart('ca')).data, first.data);
+  assert.deepEqual((await getChart('jp')).data, other.data);
+  assert.deepEqual(calls, ['ca', 'jp', 'ca']);
 });
 
 test('ranks genre tracks for distinct time windows and features genres by listener count', async (t) => {

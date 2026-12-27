@@ -1,0 +1,2 @@
+CREATE INDEX "listening_events_rank_track_idx" ON "listening_events" USING btree ("track_id","played_at") WHERE track_id is not null;--> statement-breakpoint
+CREATE INDEX "listening_events_rank_genre_idx" ON "listening_events" USING btree (trim(both '-' from regexp_replace(lower(genre), '[^[:alnum:]]+', '-', 'g')),"played_at") WHERE track_id is not null;

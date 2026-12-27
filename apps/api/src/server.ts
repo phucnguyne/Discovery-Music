@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { API_PORT } from '@music/config';
+import { env } from './lib/env.js';
 import app from './index.js';
 
 process.on('unhandledRejection', (reason) => {
@@ -11,7 +11,7 @@ process.on('uncaughtException', (err) => {
   console.error('@music/api: uncaught exception', err);
 });
 
-serve({ fetch: app.fetch, port: API_PORT, hostname: '0.0.0.0' }, (info) => {
+serve({ fetch: app.fetch, port: env.apiPort, hostname: '0.0.0.0' }, (info) => {
   // eslint-disable-next-line no-console
   console.log(`@music/api listening on http://0.0.0.0:${info.port}`);
 });

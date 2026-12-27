@@ -1,20 +1,20 @@
 import { CACHE_TTL_MS } from '@music/config';
 import { MUSIC_CHART_PAGE_SIZE, type MusicChartKind, type MusicChartPage, type Track } from '@music/types';
-import { cached } from './cache.js';
+import { cachedSource } from './cache.js';
 import { fetchTopAlbums, fetchTopSongs, lookupTracks } from './itunes-provider.js';
 
 function rankedSongs(country: string) {
-  return cached(`apple-chart:songs:${country}`, CACHE_TTL_MS.charts, () => fetchTopSongs(country));
+  return cachedSource(`apple-chart:songs:${country}`, CACHE_TTL_MS.charts, () => fetchTopSongs(country));
 }
 
 function rankedAlbums(country: string) {
-  return cached(`apple-chart:albums:${country}`, CACHE_TTL_MS.charts, () => fetchTopAlbums(country));
+  return cachedSource(`apple-chart:albums:${country}`, CACHE_TTL_MS.charts, () => fetchTopAlbums(country));
 }
 
 export async function enrichSongs(tracks: Track[], country: string): Promise<Track[]> {
   if (tracks.length === 0) return [];
   const ids = tracks.map(({ id }) => id);
-  const details = await cached(`apple-chart:track-details:${country}:${[...ids].sort().join(',')}`, CACHE_TTL_MS.charts, () =>
+  const details = await cachedSource(`apple-chart:track-details:${country}:${[...ids].sort().join(',')}`, CACHE_TTL_MS.charts, () =>
     lookupTracks(ids, country),
   );
   const byId = new Map((details ?? []).map((track) => [track.id, track]));

@@ -55,7 +55,8 @@ if (q) {
               <span class="artist-chip__avatar" aria-hidden="true">
                 {a.name.slice(0, 1)}
                 <img
-                  data-artist-cover={a.coverUrl ? undefined : a.id}
+                  data-artist-cover={a.id}
+                  data-cover-url={a.coverUrl}
                   src={a.coverUrl ? thumbSrc(a.coverUrl) : undefined}
                   alt=""
                   width="44"
@@ -115,7 +116,7 @@ if (q) {
 </Layout>
 
 <script>
-  import { api } from '../lib/api';
+  import { resolveArtistArtwork } from '../lib/artist-artwork.client';
   import { thumbSrc } from '../lib/format';
 
   let activeRequest: AbortController | undefined;
@@ -132,29 +133,26 @@ if (q) {
       if (image.complete && image.hasAttribute('src') && image.naturalWidth === 0) image.hidden = true;
       image.addEventListener('error', () => { image.hidden = true; });
     }
-    const missing = images.filter((image) => image.dataset.artistCover);
-    if (missing.length === 0) return;
+    if (images.length === 0) return;
 
     observer = new IntersectionObserver(async (entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer?.disconnect();
       const request = new AbortController();
       activeRequest = request;
-      try {
-        const ids = missing.flatMap((image) => image.dataset.artistCover ? [image.dataset.artistCover] : []);
-        const covers = await api.artistArtwork(ids, request.signal);
-        if (request.signal.aborted) return;
-        for (const image of missing) {
-          const cover = covers[image.dataset.artistCover ?? ''];
-          if (!cover) continue;
-          image.src = thumbSrc(cover);
-          image.hidden = false;
-        }
-      } catch {
-        // Keep the initials when artwork is unavailable.
+      const artists = images.flatMap((image) => image.dataset.artistCover
+        ? [{ id: image.dataset.artistCover, coverUrl: image.dataset.coverUrl }]
+        : []);
+      const covers = await resolveArtistArtwork(artists);
+      if (request.signal.aborted) return;
+      for (const image of images) {
+        const cover = covers.get(image.dataset.artistCover ?? '');
+        if (!cover || cover === image.dataset.coverUrl) continue;
+        image.src = thumbSrc(cover);
+        image.hidden = false;
       }
     }, { rootMargin: '160px' });
-    for (const image of missing) {
+    for (const image of images) {
       if (image.parentElement) observer.observe(image.parentElement);
     }
   });

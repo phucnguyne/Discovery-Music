@@ -4,6 +4,9 @@ import type { PlaylistSummary } from '@music/types';
 
 export default function PlaylistsList() {
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -16,14 +19,33 @@ export default function PlaylistsList() {
         window.location.href = '/login';
         return;
       }
-      api.playlists().then((rows) => {
-        if (!cancelled) setPlaylists(rows);
+      return api.playlistPage().then((page) => {
+        if (cancelled) return;
+        setPlaylists(page.playlists);
+        setCursor(page.nextCursor);
       });
+    }).catch(() => {
+      if (!cancelled) setError('Could not load your playlists. Reload to try again.');
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  async function loadMore() {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await api.playlistPage(cursor);
+      setPlaylists((rows) => [...(rows ?? []), ...page.playlists]);
+      setCursor(page.nextCursor);
+    } catch {
+      setError('Could not load more playlists. Try again.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   async function handleCreate(e: { preventDefault(): void }) {
     e.preventDefault();
@@ -58,13 +80,14 @@ export default function PlaylistsList() {
           onChange={(e) => setNewName(e.target.value)}
           maxLength={100}
         />
-        <button type="submit" disabled={!newName.trim() || creating}>
+        <button type="submit" disabled={!newName.trim() || creating || playlists === null}>
           {creating ? 'Creating…' : 'Create playlist'}
         </button>
       </form>
 
+      {error && <p className="list-status" role="alert">{error}</p>}
       {playlists === null ? (
-        <p className="list-status">Loading…</p>
+        !error && <p className="list-status">Loading…</p>
       ) : playlists.length === 0 ? (
         <p className="list-status">No playlists yet — create your first one above.</p>
       ) : (
@@ -91,6 +114,12 @@ export default function PlaylistsList() {
         </ul>
       )}
 
+      {cursor && (
+        <button type="button" className="playlists-more" disabled={loadingMore} onClick={loadMore}>
+          {loadingMore ? 'Loading…' : 'Load more playlists'}
+        </button>
+      )}
+
       <style>{`
         .playlists-page { display: flex; flex-direction: column; gap: 24px; }
         .playlists-create { display: flex; gap: 10px; max-width: 420px; }
@@ -103,6 +132,7 @@ export default function PlaylistsList() {
           border-radius: 999px; padding: 0 18px; white-space: nowrap; transition: opacity 0.15s ease;
         }
         .playlists-create button:disabled { opacity: 0.5; }
+        .playlists-more { align-self: center; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; }
         .list-status { font-size: 0.9rem; color: var(--ash); }
         .playlists-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
         .playlist-card {

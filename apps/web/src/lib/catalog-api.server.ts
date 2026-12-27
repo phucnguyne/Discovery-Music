@@ -1,5 +1,6 @@
 import { createMusicApiClient } from '@music/api-client';
 import { serverApiOrigin } from './api-origin.server';
+import { captureCatalogFreshness } from './cache';
 
 const CATALOG_TIMEOUT_MS = 3_000;
 
@@ -11,6 +12,7 @@ export function catalogApi(headers: Headers) {
       const start = performance.now();
       try {
         const response = await fetch(request, init);
+        captureCatalogFreshness(headers, response.headers);
         const cache = response.headers.get('x-vercel-cache');
         if (cache) headers.append('Server-Timing', `api-cdn;desc="${cache}"`);
         const upstream = response.headers.get('Server-Timing');

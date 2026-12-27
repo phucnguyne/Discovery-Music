@@ -21,6 +21,7 @@ import type {
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,
+  PlaylistPage,
   PlaylistDetail,
   SearchResults,
   Track,
@@ -137,6 +138,7 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     login: (input: { email: string; password: string }) =>
       request<User>('/auth/login', { method: 'POST', body: JSON.stringify(input) }),
     logout: () => request<null>('/auth/logout', { method: 'POST' }),
+    session: () => request<User>('/auth/me'),
     /** Never throws — returns null for "not signed in" AND for "couldn't
      * even reach @music/api". This runs from TopBar on every single page,
      * so an API hiccup has to degrade to a logged-out header, not take
@@ -268,6 +270,11 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
 
     playlists: (cookieHeader?: string | null) =>
       request<PlaylistSummary[]>('/me/playlists', cookieHeader ? { headers: { Cookie: cookieHeader } } : undefined),
+    playlistPage: (cursor?: string) => {
+      const params = new URLSearchParams({ limit: '20' });
+      if (cursor) params.set('cursor', cursor);
+      return request<PlaylistPage>(`/me/playlists?${params}`);
+    },
     createPlaylist: (name: string) =>
       request<PlaylistSummary>('/me/playlists', { method: 'POST', body: JSON.stringify({ name }) }),
     deletePlaylist: (playlistId: string) => request<null>(`/me/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE' }),

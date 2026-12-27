@@ -43,18 +43,20 @@ export const REFRESH_TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
 const JWT_SECRET = env.jwtSecret;
 
-export async function createAccessToken(userId: string): Promise<string> {
+export async function createAccessToken(userId: string, sessionId: string): Promise<string> {
   const payload = {
     sub: userId,
+    sid: sessionId,
     exp: Math.floor(Date.now() / 1000) + ACCESS_TOKEN_TTL_MS / 1000,
   };
   return sign(payload, JWT_SECRET);
 }
 
-export async function verifyAccessToken(token: string): Promise<string | null> {
+export async function verifyAccessToken(token: string): Promise<{ userId: string; sessionId: string } | null> {
   try {
     const payload = await verify(token, JWT_SECRET, 'HS256');
-    return payload.sub as string;
+    if (typeof payload.sub !== 'string' || typeof payload.sid !== 'string') return null;
+    return { userId: payload.sub, sessionId: payload.sid };
   } catch {
     return null;
   }
