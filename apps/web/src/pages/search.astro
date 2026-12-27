@@ -4,11 +4,15 @@ import TopBar from '../components/TopBar.astro';
 import SectionHeader from '../components/SectionHeader.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import SearchTracks from '../components/react/SearchTracks';
-import { api } from '../lib/api';
+import CatalogRetry from '../components/CatalogRetry.astro';
+import { catalogApi } from '../lib/catalog-api.server';
 import { thumbSrc } from '../lib/format';
 import { setPublicCatalogCache } from '../lib/cache';
+import { MusicApiError } from '@music/api-client';
 
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const q = Astro.url.searchParams.get('q')?.trim() ?? '';
 let results: Awaited<ReturnType<typeof api.search>> = { tracks: [], albums: [], artists: [] };
@@ -18,8 +22,10 @@ if (q) {
   try {
     results = await api.search(q);
     setPublicCatalogCache(Astro.response.headers, 60, ['catalog-search'], 120);
-  } catch {
+  } catch (error) {
     searchFailed = true;
+    const status = error instanceof MusicApiError ? error.status : undefined;
+    Astro.response.status = status === 400 || status === 429 ? status : 503;
     Astro.response.headers.set('Cache-Control', 'no-store');
   }
 }
@@ -35,10 +41,7 @@ if (q) {
 
   {
     searchFailed && (
-      <div class="empty-state search-error">
-        <p role="alert">We couldn’t load search results.</p>
-        <a class="pill" href={Astro.url.pathname + Astro.url.search} data-astro-history="replace">Try again</a>
-      </div>
+      <CatalogRetry message="We couldn’t load search results." />
     )
   }
 
@@ -158,18 +161,6 @@ if (q) {
 </script>
 
 <style>
-  .search-error {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .search-error p {
-    margin: 0;
-  }
-
   .artist-chip {
     display: flex;
     flex-direction: column;

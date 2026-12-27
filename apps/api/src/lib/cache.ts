@@ -1,6 +1,7 @@
 // apps/api/src/lib/cache.ts
 //
 import { cacheNamespace, redis } from './redis.js';
+import { timeDependency } from './request-timing.js';
 
 interface Entry<T> {
   value: T;
@@ -28,7 +29,7 @@ async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, loca
   // high-cardinality search and social ranking entries in memory and the CDN.
   const shared = ttlMs >= 5 * 60 * 1000 ? redis : null;
   const sharedKey = `${cacheNamespace}:catalog:v2:${key}`;
-  const entry = shared ? await shared.get<Entry<T>>(sharedKey).catch(() => null) : null;
+  const entry = shared ? await timeDependency('redis', () => shared.get<Entry<T>>(sharedKey)).catch(() => null) : null;
   if (entry && entry.expiresAt > Date.now()) {
     remember(key, entry);
     return entry.value;
@@ -56,7 +57,9 @@ async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, loca
   const staleUntil = expiresAt + (shared ? STALE_MS : 0);
   const refreshed = { value, expiresAt, staleUntil };
   remember(key, refreshed);
-  await shared?.set(sharedKey, refreshed, { px: ttlMs + STALE_MS }).catch(() => null);
+  if (shared) {
+    await timeDependency('redis', () => shared.set(sharedKey, refreshed, { px: ttlMs + STALE_MS })).catch(() => null);
+  }
   return value;
 }
 

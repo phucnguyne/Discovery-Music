@@ -31,7 +31,9 @@ import { DEFAULT_GENRE_PERIOD } from '@music/types';
 
 export interface MusicApiClientOptions {
   baseUrl?: string;
+  sessionBaseUrl?: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }
 
 export class MusicApiError extends Error {
@@ -53,14 +55,16 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
   const doFetch = options.fetchImpl ?? fetch;
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
+    const isCatalog = path.startsWith('/catalog/');
+    const requestBase = isCatalog ? baseUrl : options.sessionBaseUrl ?? baseUrl;
+    const timeout = options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs);
+    const signal = timeout && init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout ?? init?.signal;
     let res: Response;
     try {
-      res = await doFetch(`${baseUrl}${path}`, {
-        // Session cookie is httpOnly + cross-port in dev (4321 -> 4322), so
-        // every call needs to opt in to sending/receiving it explicitly —
-        // fetch doesn't do this by default for cross-origin requests.
-        credentials: 'include',
+      res = await doFetch(`${requestBase}${path}`, {
+        credentials: isCatalog ? 'omit' : 'include',
         ...init,
+        signal,
         headers: {
           Accept: 'application/json',
           ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
@@ -68,12 +72,14 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
         },
       });
     } catch {
+      if (timeout?.aborted) throw new MusicApiError('The music service took too long to respond', 504);
       throw new MusicApiError('Could not reach the music service');
     }
     let body: ApiResult<T>;
     try {
       body = (await res.json()) as ApiResult<T>;
     } catch {
+      if (timeout?.aborted) throw new MusicApiError('The music service took too long to respond', 504);
       throw new MusicApiError('The music service returned an invalid response', res.status);
     }
     if (!body.ok) throw new MusicApiError(body.error, res.status);

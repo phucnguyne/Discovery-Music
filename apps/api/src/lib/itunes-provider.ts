@@ -6,6 +6,7 @@
 // or adding a provider (Spotify, etc.) means editing this file, not every
 // app that consumes music data.
 import { MUSIC_CHART_LIMIT, type Album, type Artist, type Track } from '@music/types';
+import { timeDependency } from './request-timing.js';
 
 const GENRES_URL = 'https://itunes.apple.com/WebObjects/MZStoreServices.woa/ws/genres?id=34';
 const SEARCH_URL = 'https://itunes.apple.com/search';
@@ -81,20 +82,22 @@ interface ChartFeedResponse<T> {
 }
 
 async function safeFetchJSON<T>(url: string, timeoutMs = 6000): Promise<T | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  return timeDependency('apple', async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  });
 }
 export async function fetchMusicGenreNames(): Promise<string[] | null> {
   const data = await safeFetchJSON<{ '34'?: { subgenres?: Record<string, { name?: string }> } }>(GENRES_URL);

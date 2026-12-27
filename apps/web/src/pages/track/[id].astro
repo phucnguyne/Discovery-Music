@@ -5,12 +5,15 @@ import Layout from '../../layouts/Layout.astro';
 import TopBar from '../../components/TopBar.astro';
 import ArtistCredits from '../../components/ArtistCredits.astro';
 import VinylArt from '../../components/VinylArt.astro';
-import { api } from '../../lib/api';
+import CatalogRetry from '../../components/CatalogRetry.astro';
+import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { formatDuration, releaseYear } from '../../lib/format';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const { id } = Astro.params;
 const country = readStorefront(Astro.url.searchParams.get('country'));
@@ -52,9 +55,9 @@ const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durati
       </div>
     </section>
   ) : (
-    <p class="empty-state" role="status">
-      {unavailable ? 'The music catalog is temporarily unavailable. Please try again.' : 'This track is not in the catalog.'}
-    </p>
+    unavailable
+      ? <CatalogRetry message="The music catalog is temporarily unavailable." />
+      : <p class="empty-state" role="status">This track is not in the catalog.</p>
   )}
 </Layout>
 

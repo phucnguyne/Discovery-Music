@@ -5,12 +5,15 @@ import SectionHeader from '../../components/SectionHeader.astro';
 import FeaturedGenres from '../../components/FeaturedGenres.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
 import SearchTracks from '../../components/react/SearchTracks';
-import { api } from '../../lib/api';
+import CatalogRetry from '../../components/CatalogRetry.astro';
+import { catalogApi } from '../../lib/catalog-api.server';
 import { MusicApiError } from '@music/api-client';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { DEFAULT_GENRE_PERIOD, GENRES, GENRE_PERIODS, type GenrePeriod } from '@music/types';
 
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const { slug } = Astro.params;
 if (!slug) {
@@ -56,7 +59,7 @@ try {
 
   {
     apiUnreachable && (
-      <p class="empty-state" role="alert">We couldn’t load this genre right now. Please try again shortly.</p>
+      <CatalogRetry message="We couldn’t load this genre right now." />
     )
   }
 

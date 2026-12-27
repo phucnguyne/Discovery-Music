@@ -1,11 +1,13 @@
 ---
 import ChartEntries from '../../components/ChartEntries.astro';
-import { api } from '../../lib/api';
+import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { chartViewFromParams } from '../../lib/chart-view';
 
 export const partial = true;
 export const prerender = false;
+
+const api = catalogApi(Astro.response.headers);
 
 const { kind, country, offset } = chartViewFromParams(Astro.url.searchParams);
 
@@ -14,7 +16,8 @@ try {
   page = await api.musicChart(kind, country, offset);
   setPublicCatalogCache(Astro.response.headers, 900, ['catalog-charts', `charts-trending-${country}`]);
 } catch {
-  return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  Astro.response.headers.set('Cache-Control', 'no-store');
+  return new Response(null, { status: 503, headers: Astro.response.headers });
 }
 ---
 <ChartEntries page={page} country={country} />

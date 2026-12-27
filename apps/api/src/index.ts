@@ -8,6 +8,7 @@ import { WEB_ORIGIN } from '@music/config';
 import { catalog } from './routes/catalog.js';
 import { auth } from './routes/auth.js';
 import { me } from './routes/me.js';
+import { timeCatalogRequest } from './lib/request-timing.js';
 
 const app = new Hono();
 const allowedOrigin = new URL(WEB_ORIGIN).origin;
@@ -88,6 +89,7 @@ app.use('*', async (c, next) => {
 
 app.get('/health', (c) => c.json({ ok: true, service: '@music/api' }));
 
+app.use('/catalog/*', timeCatalogRequest);
 app.route('/catalog', catalog);
 app.route('/auth', auth);
 app.route('/me', me);

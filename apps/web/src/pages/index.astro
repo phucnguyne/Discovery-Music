@@ -6,10 +6,12 @@ import SectionHeader from '../components/SectionHeader.astro';
 import AlbumCard from '../components/AlbumCard.astro';
 import TrackRow from '../components/TrackRow.astro';
 import HomeRecommendations from '../components/react/HomeRecommendations';
-import { api } from '../lib/api';
+import CatalogRetry from '../components/CatalogRetry.astro';
+import { catalogApi } from '../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../lib/cache';
 import { GENRES } from '@music/types';
 
+const api = catalogApi(Astro.response.headers);
 const [trendingResult, albumsResult] = await Promise.allSettled([api.trending(), api.newReleases()]);
 const trending = trendingResult.status === 'fulfilled' ? trendingResult.value : [];
 const newAlbums = albumsResult.status === 'fulfilled' ? albumsResult.value : [];
@@ -34,7 +36,7 @@ const trendingRest = trending.slice(1, 9);
 
   {
     apiUnreachable && (
-      <p class="empty-state" role="alert">We’re having trouble loading the music catalog. Please try again shortly.</p>
+      <CatalogRetry message="We’re having trouble loading the music catalog." />
     )
   }
 
