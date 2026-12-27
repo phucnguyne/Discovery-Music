@@ -1,11 +1,11 @@
 import { createMusicApiClient } from '@music/api-client';
-import { apiOrigin } from './api';
+import { serverApiOrigin } from './api-origin.server';
 
 const CATALOG_TIMEOUT_MS = 3_000;
 
 export function catalogApi(headers: Headers) {
   return createMusicApiClient({
-    baseUrl: apiOrigin,
+    baseUrl: serverApiOrigin,
     timeoutMs: CATALOG_TIMEOUT_MS,
     fetchImpl: async (request, init) => {
       const start = performance.now();

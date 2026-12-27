@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { isIP } from 'node:net';
-import { apiOrigin } from '../../lib/api';
+import { serverApiOrigin } from '../../lib/api-origin.server';
 
 export const prerender = false;
 
@@ -27,7 +27,7 @@ export const ALL: APIRoute = async ({ request, url }) => {
     headers.set('x-discovery-client-ip', ip);
   }
 
-  const upstream = new URL(apiOrigin);
+  const upstream = new URL(serverApiOrigin);
   upstream.pathname = upstream.pathname.replace(/\/$/, '') + path;
   upstream.search = url.search;
 

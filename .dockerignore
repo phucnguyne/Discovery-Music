@@ -1,0 +1,14 @@
+.git
+.agents
+.aws
+.codex
+**/node_modules
+**/dist
+**/.astro
+**/.turbo
+**/.vercel
+**/.env
+**/.env.*
+apps/api/data
+supabase
+*.md
