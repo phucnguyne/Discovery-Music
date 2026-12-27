@@ -3,7 +3,7 @@ import Layout from '../../layouts/Layout.astro';
 import TopBar from '../../components/TopBar.astro';
 import SectionHeader from '../../components/SectionHeader.astro';
 import AlbumCard from '../../components/AlbumCard.astro';
-import SearchTracks from '../../components/react/SearchTracks';
+import DeferredCatalogTracks from '../../components/react/DeferredCatalogTracks';
 import ArtistFollowButton from '../../components/react/ArtistFollowButton';
 import VinylArt from '../../components/VinylArt.astro';
 import CatalogRetry from '../../components/CatalogRetry.astro';
@@ -30,9 +30,9 @@ const sortLabels: Record<ArtistTrackSort, string> = {
 const requestedSort = Astro.url.searchParams.get('sort');
 const sort = ARTIST_TRACK_SORTS.find((value) => value === requestedSort) ?? 'popular';
 
-let profile: Awaited<ReturnType<typeof api.artist>> | null = null;
+let profile: Awaited<ReturnType<typeof api.artistProfile>> | null = null;
 try {
-  profile = await api.artist(id, sort, country);
+  profile = await api.artistProfile(id, country);
 } catch (err) {
   if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
     return Astro.redirect('/404');
@@ -40,9 +40,9 @@ try {
   Astro.response.status = 503;
 }
 
-const { artist, albums = [], topTracks = [], hasMoreTopTracks = false, topTracksAvailable = true } = profile ?? {};
-if (artist && topTracksAvailable) {
-  setPublicCatalogCache(Astro.response.headers, sort === 'popular' ? 900 : 1800, ['catalog-artists', `artist-${artist.id}`]);
+const { artist, albums = [] } = profile ?? {};
+if (artist) {
+  setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-artists', `artist-${artist.id}`]);
 } else {
   Astro.response.headers.set('Cache-Control', 'no-store');
 }
@@ -67,7 +67,7 @@ const albumHref = (albumId: string) =>
     <div>
       <p class="artist-hero__genre">{artist.genre}</p>
       <p class="artist-hero__count">
-        {albums.length} album{albums.length === 1 ? '' : 's'} · {topTracks.length} track{topTracks.length === 1 ? '' : 's'} shown
+        {albums.length} album{albums.length === 1 ? '' : 's'} shown
       </p>
       <div class="artist-hero__follow">
         <ArtistFollowButton client:load artist={artist} />
@@ -85,26 +85,7 @@ const albumHref = (albumId: string) =>
     <noscript><button class="pill" type="submit">Sort</button></noscript>
   </form>
 
-  {
-    topTracks.length > 0 ? (
-      <SearchTracks
-        client:load
-        artistId={artist.id}
-        artistSort={sort}
-        artistCountry={country}
-        heading={sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks'}
-        initialTracks={topTracks}
-        hasMore={hasMoreTopTracks}
-      />
-    ) : (
-      <section class="section">
-        <SectionHeader title={sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks'} />
-        {topTracksAvailable
-          ? <p class="empty-state">No tracks found for this artist.</p>
-          : <CatalogRetry message="Apple Music’s top songs are unavailable for this artist right now." />}
-      </section>
-    )
-  }
+  <DeferredCatalogTracks client:load source={{ kind: 'artist', id: artist.id, sort, country }} />
 
   <section class="section">
     <SectionHeader title="Albums" />

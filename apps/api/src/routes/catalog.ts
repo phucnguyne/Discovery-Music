@@ -15,9 +15,9 @@ import {
   musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS } from '@music/config';
-import { artistTrackPage, catalogArtist, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { artistTrackPage, catalogArtistProfile, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cached } from '../lib/cache.js';
-import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreTrackPage } from '../lib/genre-ranking.js';
+import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreCatalogPage, genreTrackPage } from '../lib/genre-ranking.js';
 import { musicChart, recentChartAlbums } from '../lib/music-charts.js';
 import { findGenre, listGenres } from '../lib/genres.js';
 import * as itunes from '../lib/itunes-provider.js';
@@ -231,7 +231,29 @@ function setGenreRankingCache(c: Context, slug: string, rankingAvailable: boolea
   }
 }
 
-// GET /catalog/genres/:slug
+catalog.get('/genres/:slug/catalog', async (c) => {
+  const parsed = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
+  const query = genreTracksQuerySchema.safeParse({ offset: c.req.query('offset') ?? '0' });
+  if (!parsed.success || !query.success) return c.json(fail('invalid genre catalog query'), 400);
+
+  const genre = await findGenre(parsed.data.slug);
+  if (!genre) return c.json(fail('unknown genre'), 404);
+  const { offset } = query.data;
+  const [page, albums] = await Promise.all([
+    genreCatalogPage(genre, offset),
+    offset === 0 ? genreAlbums(genre) : [],
+  ]);
+
+  if (!page) return catalogUnavailable(c);
+  if (albums) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [], albumsAvailable: albums !== null }));
+});
+
+function genreAlbums(genre: { slug: string; terms: string[] }) {
+  return cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8));
+}
+
 catalog.get('/genres/:slug/tracks', async (c) => {
   if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
     return c.json(fail('too many searches, slow down a moment'), 429);
@@ -267,7 +289,7 @@ catalog.get('/genres/:slug', async (c) => {
 
   const [page, albums] = await Promise.all([
     genreTrackPage(genre, query.data.period, 0),
-    cached(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8)),
+    genreAlbums(genre),
   ]);
 
   if (!page) return catalogUnavailable(c);
@@ -308,6 +330,20 @@ catalog.get('/artists/artwork', async (c) => {
   return c.json(ok(artwork));
 });
 
+catalog.get('/artists/:id/profile', async (c) => {
+  const parsed = artistIdSchema.safeParse({ id: c.req.param('id') });
+  if (!parsed.success) return c.json(fail('invalid artist id'), 400);
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!country.success) return c.json(fail('invalid country code'), 400);
+
+  const { id } = parsed.data;
+  const profile = await catalogArtistProfile(id, country.data);
+  if (!profile) return catalogUnavailable(c);
+  if (!profile.artist) return c.json(fail('artist not found'), 404);
+  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
+  return c.json(ok(profile));
+});
+
 catalog.get('/artists/:id', async (c) => {
   const parsed = artistIdSchema.safeParse({ id: c.req.param('id') });
   const query = artistTracksQuerySchema.safeParse({ offset: 0, sort: c.req.query('sort') });
@@ -319,10 +355,7 @@ catalog.get('/artists/:id', async (c) => {
   if (!country.success) return c.json(fail('invalid country code'), 400);
 
   const [profile, trackPage] = await Promise.all([
-    cached(`artist-profile:v2:${country.data}:${id}`, CACHE_TTL_MS.artist, async () => {
-      const [artist, albums] = await Promise.all([catalogArtist(id, country.data), itunes.lookupArtistAlbums(id, 200, country.data)]);
-      return artist !== null && albums ? { artist: artist ?? null, albums } : null;
-    }),
+    catalogArtistProfile(id, country.data),
     artistTrackPage(id, sort, 0, country.data),
   ]);
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ArtistTrackSort, GenrePeriod, GenreTrack, Track } from '@music/types';
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
@@ -14,6 +14,9 @@ type Props = {
   artistSort?: ArtistTrackSort;
   artistCountry?: string;
   genrePeriod?: GenrePeriod;
+  genreCatalogOnly?: boolean;
+  hideLoadMore?: boolean;
+  syncFavoritesOnRender?: boolean;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
@@ -27,6 +30,9 @@ export default function SearchTracks({
   artistCountry,
   genreSlug,
   genrePeriod,
+  genreCatalogOnly,
+  hideLoadMore,
+  syncFavoritesOnRender,
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
@@ -38,16 +44,28 @@ export default function SearchTracks({
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!syncFavoritesOnRender) return;
+    const list = listRef.current;
+    void import('../../lib/favorite-button.client').then(({ syncFavoriteButtons }) => {
+      if (list?.isConnected) syncFavoriteButtons(list.querySelectorAll<HTMLButtonElement>('[data-favorite-button]'));
+    });
+  }, [tracks, syncFavoritesOnRender]);
 
   async function loadMore() {
     setLoading(true);
     setError(null);
     try {
       const page = genreSlug
-        ? await api.genreTracks(genreSlug, offset, genrePeriod)
+        ? genreCatalogOnly
+          ? await api.genreCatalog(genreSlug, offset)
+          : await api.genreTracks(genreSlug, offset, genrePeriod)
         : artistId
           ? await api.artistTracks(artistId, offset, artistSort, artistCountry)
           : await api.searchTracks(query ?? '', offset);
+      if ('rankingAvailable' in page && !page.rankingAvailable) throw new Error('Listening rankings unavailable');
       setTracks((current) => {
         const ids = new Set(current.map(({ id }) => id));
         return [...current, ...page.tracks.filter(({ id }) => !ids.has(id))];
@@ -70,7 +88,7 @@ export default function SearchTracks({
         </div>
         {seeAllHref && <a className="see-all" href={seeAllHref}>See all →</a>}
       </div>
-      <div className="track-list" aria-busy={loading}>
+      <div className="track-list" ref={listRef} aria-busy={loading}>
         {tracks.map((track, index) => (
           <div className="track-row" data-vinyl data-track-id={track.id} key={track.id}>
             <span className="track-row__index">{String(index + 1).padStart(2, '0')}</span>
@@ -177,7 +195,7 @@ export default function SearchTracks({
       <p className="visually-hidden" role="status" aria-live="polite">
         {loading ? 'Loading more songs' : ''}
       </p>
-      {hasMore && (
+      {hasMore && !hideLoadMore && (
         <button className="search-tracks__more" type="button" onClick={loadMore} disabled={loading}>
           {loading ? 'Loading…' : error ? 'Try again' : `Load more ${artistId ? 'tracks' : 'songs'}`}
         </button>

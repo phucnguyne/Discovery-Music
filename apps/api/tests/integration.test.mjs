@@ -186,6 +186,31 @@ test('returns genre albums when there are no songs', async (t) => {
   assert.deepEqual(genre.data.albums.map(({ id, title }) => ({ id, title })), [{ id: '401', title: 'Jazz Album' }]);
 });
 
+test('serves and paginates genre catalog while the listening database is unavailable', async (t) => {
+  const songs = Array.from({ length: 12 }, (_, i) => ({
+    wrapperType: 'track', kind: 'song', trackId: 8100 + i,
+    trackName: `Classical song ${i}`, artistId: 81, artistName: 'Classical Artist',
+  }));
+  const query = t.mock.method(client, 'query', async () => { throw new Error('database unavailable'); });
+  const apple = t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    const results = url.searchParams.get('entity') === 'album'
+      ? [{ wrapperType: 'collection', collectionId: 8100, collectionName: 'Classical Album', artistId: 81, artistName: 'Classical Artist' }]
+      : songs;
+    return Response.json({ results });
+  });
+
+  const first = await request('GET', '/catalog/genres/classical/catalog', 200);
+  const second = await request('GET', '/catalog/genres/classical/catalog?offset=10', 200);
+  assert.equal(first.data.albums[0].title, 'Classical Album');
+  assert.equal(first.data.albumsAvailable, true);
+  assert.equal(first.data.hasMore, true);
+  assert.equal(second.data.hasMore, false);
+  assert.deepEqual([...first.data.tracks, ...second.data.tracks].map(({ id }) => Number(id)), songs.map(({ trackId }) => trackId));
+  assert.equal(apple.mock.calls.length, 3);
+  assert.equal(query.mock.calls.length, 0);
+});
+
 test('reports an upstream 503 for search and track pages, then serves a retry', async (t) => {
   let available = false;
   t.mock.method(globalThis, 'fetch', async (input) => {
@@ -429,6 +454,30 @@ test('uses Apple Music artist ranking for popular sort and keeps favorites count
     ['901', 'Z Old Song', 2], ['902', 'A New Song', 1],
   ]);
   assert.match(chart.headers.get('Cache-Control'), /s-maxage=60/);
+});
+
+test('serves the artist profile while Top Songs is unavailable', async (t) => {
+  let requestsForSongs = 0;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.hostname === 'music.apple.com') {
+      requestsForSongs += 1;
+      return new Response(null, { status: 503 });
+    }
+    const results = url.searchParams.get('entity') === 'musicArtist'
+      ? [{ wrapperType: 'artist', artistId: 654, artistName: 'Fixture Artist', artistLinkUrl: 'https://music.apple.com/us/artist/fixture/654' }]
+      : [{ wrapperType: 'collection', collectionId: 655, collectionName: 'Fixture Album', artistId: 654, artistName: 'Fixture Artist' }];
+    return Response.json({ results });
+  });
+
+  const profile = await request('GET', '/catalog/artists/654/profile', 200);
+  assert.equal(profile.data.artist.name, 'Fixture Artist');
+  assert.equal(profile.data.albums[0].title, 'Fixture Album');
+  assert.equal(requestsForSongs, 0);
+  await request('GET', '/catalog/artists/654/tracks', 503);
+  assert.equal(requestsForSongs, 1);
+  await request('GET', '/catalog/artists/654/profile', 200);
+  assert.equal(requestsForSongs, 1);
 });
 
 test('ranks genre tracks for distinct time windows and features genres by listener count', async (t) => {

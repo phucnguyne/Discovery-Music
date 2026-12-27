@@ -41,8 +41,12 @@ export async function featuredGenres(): Promise<Genre[]> {
   return [...new Map([...ordered, ...GENRES].map((genre) => [genre.slug, genre])).values()].slice(0, 6);
 }
 
-async function rankTracks(genre: Genre, period: GenrePeriod, terms: string[]) {
-  const tracks = await cached(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(terms));
+function catalogTracks(genre: Genre & { terms: string[] }) {
+  return cached(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(genre.terms));
+}
+
+async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePeriod) {
+  const tracks = await catalogTracks(genre);
   if (!tracks) return null;
 
   const ranked = await cached(`genre-rank:${genre.slug}:${period}`, GENRE_RANKING_TTL_MS, async (): Promise<GenreTrack[]> => {
@@ -86,7 +90,7 @@ async function rankTracks(genre: Genre, period: GenrePeriod, terms: string[]) {
 }
 
 export async function genreTrackPage(genre: Genre & { terms: string[] }, period: GenrePeriod, offset: number) {
-  const ranking = await rankTracks(genre, period, genre.terms);
+  const ranking = await rankTracks(genre, period);
   if (!ranking) return null;
 
   const end = offset + GENRE_PAGE_SIZE;
@@ -95,4 +99,12 @@ export async function genreTrackPage(genre: Genre & { terms: string[] }, period:
     hasMore: ranking.tracks.length > end,
     rankingAvailable: ranking.rankingAvailable,
   };
+}
+
+export async function genreCatalogPage(genre: Genre & { terms: string[] }, offset: number) {
+  const tracks = await catalogTracks(genre);
+  if (!tracks) return null;
+
+  const end = offset + GENRE_PAGE_SIZE;
+  return { tracks: tracks.slice(offset, end), hasMore: tracks.length > end };
 }

@@ -5,7 +5,7 @@ import { db } from '../db/client.js';
 import { favorites } from '../db/schema.js';
 import { cached } from './cache.js';
 import { timeDependency } from './request-timing.js';
-import { lookupArtist, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
+import { lookupArtist, lookupArtistAlbums, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
 import { fetchAppleArtistTopSongs } from './apple-artist-charts.js';
 import { enrichSongs } from './music-charts.js';
 
@@ -13,6 +13,13 @@ export const RANKING_TTL_MS = 60_000;
 
 export function catalogArtist(artistId: string, country: string) {
   return cached(`artist-identity:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtist(artistId, country));
+}
+
+export function catalogArtistProfile(artistId: string, country: string) {
+  return cached(`artist-profile:v2:${country}:${artistId}`, CACHE_TTL_MS.artist, async () => {
+    const [artist, albums] = await Promise.all([catalogArtist(artistId, country), lookupArtistAlbums(artistId, 200, country)]);
+    return artist !== null && albums ? { artist: artist ?? null, albums } : null;
+  });
 }
 
 function releaseTime(track: Track) {
