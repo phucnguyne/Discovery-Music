@@ -116,13 +116,17 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
         { signal },
       ),
     genreCatalog: (slug: string, offset = 0) =>
-      request<{ genre: Genre; tracks: Track[]; hasMore: boolean; albums: Album[]; albumsAvailable: boolean }>(
+      request<{
+        genre: Genre; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean; albums: Album[]; albumsAvailable: boolean;
+      }>(
         `/catalog/genres/${encodeURIComponent(slug)}/catalog?offset=${offset}`,
       ),
     artist: (id: string, sort: ArtistTrackSort = 'popular', country?: string) =>
       request<ArtistProfile>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`, country)),
     artistProfile: (id: string, country?: string) =>
-      request<Pick<ArtistProfile, 'artist' | 'albums'>>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}/profile`, country)),
+      request<Pick<ArtistProfile, 'artist' | 'albums'> & { albumsAvailable?: boolean }>(
+        withStorefront(`/catalog/artists/${encodeURIComponent(id)}/profile`, country),
+      ),
     resolveArtist: (name: string, country?: string) =>
       request<Artist>(withStorefront(`/catalog/artists/resolve?name=${encodeURIComponent(name)}`, country)),
     artistTracks: (id: string, offset: number, sort: ArtistTrackSort = 'popular', country?: string, signal?: AbortSignal) =>

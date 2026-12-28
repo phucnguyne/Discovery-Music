@@ -3,7 +3,7 @@ import { CACHE_TTL_MS } from '@music/config';
 import { GENRES, type Genre, type GenrePeriod, type GenreTrack } from '@music/types';
 import { db } from '../db/client.js';
 import { listeningEvents, listeningGenreKey } from '../db/schema.js';
-import { cached, cachedSource } from './cache.js';
+import { cached, cachedCatalogSnapshot, cachedSource } from './cache.js';
 import { GENRE_SLUG_ALIASES, genreNameKey, genreSlugForName, listGenres } from './genres.js';
 import { lookupTracks, searchTracksByTerms } from './itunes-provider.js';
 import { timeDependency } from './request-timing.js';
@@ -47,7 +47,7 @@ export async function featuredGenres(): Promise<Genre[]> {
 }
 
 function catalogTracks(genre: Genre & { terms: string[] }) {
-  return cachedSource(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(genre.terms));
+  return cachedCatalogSnapshot(`genre-tracks:${genre.slug}`, CACHE_TTL_MS.charts, () => searchTracksByTerms(genre.terms));
 }
 
 async function rankTracks(genre: Genre & { terms: string[] }, period: GenrePeriod) {

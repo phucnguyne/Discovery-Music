@@ -287,6 +287,50 @@ test('serves and paginates genre catalog while the listening database is unavail
   assert.equal(query.mock.calls.length, 0);
 });
 
+test('serves available genre and artist sections while slow source requests warm the cache', { timeout: 8_000 }, async (t) => {
+  const slow = Promise.withResolvers();
+  const artist = { wrapperType: 'artist', artistId: 4788, artistName: 'Deadline Artist' };
+  const album = { wrapperType: 'collection', collectionId: 4789, collectionName: 'Deadline Album', artistId: 4788, artistName: artist.artistName };
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    const entity = url.searchParams.get('entity');
+    if (entity === 'musicArtist') return Response.json({ results: [artist] });
+    if (entity === 'album' && url.pathname === '/search') return Response.json({ results: [album] });
+    if (entity === 'album') {
+      await slow.promise;
+      return Response.json({ results: [album] });
+    }
+    await slow.promise;
+    return Response.json({ results: [{
+      wrapperType: 'track', trackId: 4787, trackName: 'Deadline Track', artistId: 4788, artistName: artist.artistName,
+    }] });
+  });
+
+  const genrePath = '/catalog/genres/electronic/catalog';
+  const artistPath = '/catalog/artists/4788/profile';
+  try {
+    const [genre, profile] = await Promise.all([request('GET', genrePath, 200), request('GET', artistPath, 200)]);
+    assert.equal(genre.data.tracksAvailable, false);
+    assert.equal(genre.data.albums[0].title, 'Deadline Album');
+    assert.equal(profile.data.albumsAvailable, false);
+    assert.equal(profile.data.artist.name, 'Deadline Artist');
+    for (const section of [genre, profile]) {
+      assert.equal(section.headers.get('Cache-Control'), 'no-store');
+      assert.equal(section.headers.get('Vercel-CDN-Cache-Control'), null);
+    }
+  } finally {
+    slow.resolve();
+  }
+
+  const [genre, profile] = await Promise.all([request('GET', genrePath, 200), request('GET', artistPath, 200)]);
+  assert.equal(genre.data.tracksAvailable, true);
+  assert.equal(genre.data.tracks[0].title, 'Deadline Track');
+  assert.equal(profile.data.albumsAvailable, true);
+  assert.equal(profile.data.albums[0].title, 'Deadline Album');
+  assert.match(genre.headers.get('Vercel-CDN-Cache-Control'), /s-maxage/);
+  assert.match(profile.headers.get('Vercel-CDN-Cache-Control'), /s-maxage/);
+});
+
 test('reports an upstream 503 for search and track pages, then serves a retry', async (t) => {
   let available = false;
   t.mock.method(globalThis, 'fetch', async (input) => {

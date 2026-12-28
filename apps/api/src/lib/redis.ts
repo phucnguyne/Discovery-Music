@@ -12,4 +12,11 @@ if ((env.nodeEnv === 'production' || process.env.VERCEL_ENV === 'production') &&
 }
 
 export const redis = url && token ? new Redis({ url, token }) : null;
+// Give SSR metadata a separate transport budget from auth and rate limiting.
+export const snapshotRedis = url && token ? new Redis({
+  url,
+  token,
+  retry: false,
+  signal: () => AbortSignal.timeout(650),
+}) : null;
 export const cacheNamespace = `music:${process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development'}`;
