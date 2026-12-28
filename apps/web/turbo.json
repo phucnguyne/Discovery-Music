@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "env": ["ASTRO_DEPLOY_TARGET"],
+      "outputs": ["$TURBO_EXTENDS$", ".vercel/output/**"],
+      "passThroughEnv": ["API_PROXY_SECRET"]
+    }
+  }
+}

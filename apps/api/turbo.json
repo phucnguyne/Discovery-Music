@@ -4,6 +4,7 @@
   "tasks": {
     "build": {
       "passThroughEnv": [
+        "API_PROXY_SECRET",
         "DATABASE_URL",
         "JWT_SECRET",
         "QSTASH_CURRENT_SIGNING_KEY",
