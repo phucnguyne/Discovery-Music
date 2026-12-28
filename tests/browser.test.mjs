@@ -106,6 +106,15 @@ test('anonymous charts skip favorites and support pagination', async (t) => {
   assert.deepEqual(accountRequests, ['/api/auth/me']);
 });
 
+test('genre with no ranked plays shows the song list without a play-count notice', async (t) => {
+  const page = await openPage(t);
+  await page.goto(`${web}/genre/pop?period=month`);
+  const tracks = page.locator('[data-deferred-tracks]');
+  await tracks.getByRole('button', { name: 'Load more songs' }).waitFor();
+  await tracks.getByRole('link', { name: 'Fixture Song 1', exact: true }).waitFor();
+  assert.equal(await tracks.getByText('No Discovery Music plays recorded for this period yet.', { exact: true }).count(), 0);
+});
+
 test('logs in, creates a playlist and shows saved favorites after Astro navigation', async (t) => {
   const page = await openPage(t);
   const credentials = { email: 'browser@example.test', password: 'browser-password-2026' };
