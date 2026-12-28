@@ -30,8 +30,11 @@ let catalog: Awaited<ReturnType<typeof api.genreCatalog>> | undefined;
 try {
   catalog = await api.genreCatalog(slug);
   label = catalog.genre.label;
-  if (catalog.albumsAvailable) setPublicCatalogCache(Astro.response.headers, 900, ['catalog-genres', `genre-${slug}`]);
-  else Astro.response.headers.set('Cache-Control', 'no-store');
+  if (catalog.tracksAvailable !== false && catalog.albumsAvailable) {
+    setPublicCatalogCache(Astro.response.headers, 900, ['catalog-genres', `genre-${slug}`]);
+  } else {
+    Astro.response.headers.set('Cache-Control', 'no-store');
+  }
 } catch (error) {
   if (error instanceof MusicApiError && (error.status === 400 || error.status === 404)) return Astro.redirect('/404');
   Astro.response.status = 503;
@@ -62,7 +65,9 @@ try {
       >{periodLabels[value]}</a>
     ))}
   </nav>
-  {catalog && <DeferredCatalogTracks client:load source={{ kind: 'genre', slug, period, tracks: catalog.tracks, hasMore: catalog.hasMore }} />}
+  {catalog && <DeferredCatalogTracks client:load source={{
+    kind: 'genre', slug, period, tracks: catalog.tracks, hasMore: catalog.hasMore, tracksAvailable: catalog.tracksAvailable,
+  }} />}
 
   {catalog && (catalog.tracks.length > 0 || catalog.albums.length > 0 || !catalog.albumsAvailable) && (
     <section class="section">

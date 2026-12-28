@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import SearchTracks from './SearchTracks';
 
 type Source =
-  | { kind: 'genre'; slug: string; period: GenrePeriod; tracks: Track[]; hasMore: boolean }
+  | { kind: 'genre'; slug: string; period: GenrePeriod; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean }
   | { kind: 'artist'; id: string; sort: ArtistTrackSort; country?: string };
 
 type TrackPage = { tracks: (Track & Partial<Pick<GenreTrack, 'playCount'>>)[]; hasMore: boolean };
@@ -34,6 +34,7 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
   }, [source, attempt]);
 
   const isGenre = source.kind === 'genre';
+  const waitingForCatalog = isGenre && source.tracksAvailable === false;
   const page = load.status === 'ready' ? load.page : isGenre ? source : null;
   const ranked = isGenre && load.status === 'ready';
   const hasPlays = ranked && Boolean(load.page.tracks.some(({ playCount }) => playCount));
@@ -48,11 +49,11 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
   return (
     <div data-deferred-tracks>
       {load.status === 'loading' && (
-        <p className="empty-state" role="status">{isGenre ? 'Loading listening rankings…' : 'Loading tracks…'}</p>
+        <p className="empty-state" role="status">{isGenre && !waitingForCatalog ? 'Loading listening rankings…' : 'Loading tracks…'}</p>
       )}
       {load.status === 'error' && (
         <div className="empty-state">
-          <p role="alert">{isGenre ? 'Listening rankings are temporarily unavailable.' : 'These tracks are temporarily unavailable.'}</p>
+          <p role="alert">{isGenre && !waitingForCatalog ? 'Listening rankings are temporarily unavailable.' : 'These tracks are temporarily unavailable.'}</p>
           <button type="button" className="pill" onClick={() => {
             setLoad({ status: 'loading' });
             setAttempt((value) => value + 1);
@@ -73,7 +74,7 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
       ) : (
         <section className="section">
           <h2>{heading}</h2>
-          {(load.status === 'ready' || isGenre) && <p className="empty-state">No tracks found.</p>}
+          {(load.status === 'ready' || (isGenre && !waitingForCatalog)) && <p className="empty-state">No tracks found.</p>}
         </section>
       )}
     </div>

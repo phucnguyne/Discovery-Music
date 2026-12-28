@@ -41,7 +41,8 @@ try {
 }
 
 const { artist, albums = [] } = profile ?? {};
-if (artist) {
+const albumsAvailable = profile?.albumsAvailable !== false;
+if (artist && albumsAvailable) {
   setPublicCatalogCache(Astro.response.headers, 1800, ['catalog-artists', `artist-${artist.id}`]);
 } else {
   Astro.response.headers.set('Cache-Control', 'no-store');
@@ -66,9 +67,9 @@ const albumHref = (albumId: string) =>
     <VinylArt src={featureArt} alt={`${artist.name} artwork`} size={150} ring={false} priority />
     <div>
       <p class="artist-hero__genre">{artist.genre}</p>
-      <p class="artist-hero__count">
+      {albumsAvailable && <p class="artist-hero__count">
         {albums.length} album{albums.length === 1 ? '' : 's'} shown
-      </p>
+      </p>}
       <div class="artist-hero__follow">
         <ArtistFollowButton client:load artist={artist} />
       </div>
@@ -90,7 +91,9 @@ const albumHref = (albumId: string) =>
   <section class="section">
     <SectionHeader title="Albums" />
     {
-      albums.length > 0 ? (
+      !albumsAvailable ? (
+        <CatalogRetry message="We couldn’t load albums for this artist." />
+      ) : albums.length > 0 ? (
         <div class="grid-cards">
           {albums.map((a) => (
             <AlbumCard title={a.title} subtitle={a.artistName} artwork={a.coverUrl} href={albumHref(a.id)} />

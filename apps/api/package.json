@@ -11,7 +11,7 @@
     "build": "pnpm run typecheck && node scripts/build.mjs",
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:integration": "node --import tsx --test tests/integration.test.mjs",
+    "test:integration": "node --import tsx --test tests/*.test.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:studio": "drizzle-kit studio"
@@ -25,6 +25,7 @@
     "@music/validation": "workspace:*",
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1",
+    "@vercel/functions": "4.0.7",
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.38.3",
     "hono": "^4.6.16",

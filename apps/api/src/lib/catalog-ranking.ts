@@ -3,7 +3,7 @@ import { CACHE_TTL_MS } from '@music/config';
 import type { ArtistTrackSort, FavoriteChartTrack, Track } from '@music/types';
 import { db } from '../db/client.js';
 import { favorites } from '../db/schema.js';
-import { cached, cachedSource } from './cache.js';
+import { cached, cachedCatalogSnapshot, cachedSource } from './cache.js';
 import { timeDependency } from './request-timing.js';
 import { lookupArtist, lookupArtistAlbums, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
 import { fetchAppleArtistTopSongs } from './apple-artist-charts.js';
@@ -12,14 +12,16 @@ import { enrichSongs } from './music-charts.js';
 export const RANKING_TTL_MS = 60_000;
 
 export function catalogArtist(artistId: string, country: string) {
-  return cachedSource(`artist-identity:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtist(artistId, country));
+  return cachedCatalogSnapshot(`artist-identity:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtist(artistId, country));
 }
 
-export function catalogArtistProfile(artistId: string, country: string) {
-  return cachedSource(`artist-profile:v2:${country}:${artistId}`, CACHE_TTL_MS.artist, async () => {
-    const [artist, albums] = await Promise.all([catalogArtist(artistId, country), lookupArtistAlbums(artistId, 200, country)]);
-    return artist !== null && albums ? { artist: artist ?? null, albums } : null;
-  });
+export function catalogArtistAlbums(artistId: string, country: string) {
+  return cachedCatalogSnapshot(`artist-albums:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistAlbums(artistId, 200, country));
+}
+
+export async function catalogArtistProfile(artistId: string, country: string) {
+  const [artist, albums] = await Promise.all([catalogArtist(artistId, country), catalogArtistAlbums(artistId, country)]);
+  return artist !== null && albums ? { artist: artist ?? null, albums } : null;
 }
 
 function releaseTime(track: Track) {

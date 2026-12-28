@@ -1,6 +1,7 @@
 // apps/api/src/lib/cache.ts
 //
-import { cacheNamespace, redis } from './redis.js';
+import { waitUntil } from '@vercel/functions';
+import { cacheNamespace, redis, snapshotRedis } from './redis.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { timeDependency } from './request-timing.js';
 
@@ -14,6 +15,11 @@ interface Entry<T> {
   expiresAt: number;
   staleUntil: number;
   freshness?: Freshness;
+}
+
+interface CacheOptions {
+  fromSource?: boolean;
+  staleWhileRefreshing?: boolean;
 }
 
 const freshnessScope = new AsyncLocalStorage<{ freshness?: Freshness }>();
@@ -45,10 +51,12 @@ function observeSource(freshness?: Freshness) {
 export const withCatalogFreshness = (next: () => Promise<void>) => freshnessScope.run({}, next);
 export const catalogFreshness = () => freshnessScope.getStore()?.freshness;
 
-async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, fromSource: boolean, local?: Entry<T>): Promise<Entry<T>> {
+async function refresh<T>(
+  key: string, ttlMs: number, fn: () => Promise<T>, options: CacheOptions, local?: Entry<T>,
+): Promise<Entry<T>> {
   // Store public catalog metadata across function instances. Keep short-lived,
   // high-cardinality search and social ranking entries in memory and the CDN.
-  const shared = ttlMs >= 5 * 60 * 1000 ? redis : null;
+  const shared = ttlMs >= 5 * 60 * 1000 ? (options.staleWhileRefreshing ? snapshotRedis : redis) : null;
   const sharedKey = `${cacheNamespace}:catalog:v3:${key}`;
   const entry = shared ? await timeDependency('redis', () => shared.get<Entry<T>>(sharedKey)).catch(() => null) : null;
   if (entry && entry.expiresAt > Date.now()) {
@@ -56,7 +64,7 @@ async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, from
     return entry;
   }
 
-  const stale = entry ?? local;
+  const stale = entry && (!local || entry.staleUntil > local.staleUntil) ? entry : local;
   function useStale(): Entry<T> | undefined {
     const now = Date.now();
     if (!stale || stale.staleUntil <= now) return undefined;
@@ -64,35 +72,47 @@ async function refresh<T>(key: string, ttlMs: number, fn: () => Promise<T>, from
     return stale;
   }
 
-  const scope: { freshness?: Freshness } = {};
-  let value: T;
-  try {
-    value = await freshnessScope.run(scope, fn);
-  } catch (error) {
-    const fallback = useStale();
-    if (fallback !== undefined) return fallback;
-    throw error;
+  async function refreshFromSource(): Promise<Entry<T>> {
+    const scope: { freshness?: Freshness } = {};
+    let value: T;
+    try {
+      value = await freshnessScope.run(scope, fn);
+    } catch (error) {
+      const fallback = useStale();
+      if (fallback !== undefined) return fallback;
+      throw error;
+    }
+
+    const fetchedAt = Date.now();
+    if (value == null) return useStale() ?? { value, expiresAt: fetchedAt, staleUntil: fetchedAt };
+    const freshness = options.fromSource ? {
+      sourceFetchedAt: Math.min(fetchedAt, scope.freshness?.sourceFetchedAt ?? Infinity),
+      sourceFreshUntil: Math.min(fetchedAt + ttlMs, scope.freshness?.sourceFreshUntil ?? Infinity),
+    } : scope.freshness;
+    const expiresAt = Math.min(fetchedAt + ttlMs, freshness?.sourceFreshUntil ?? Infinity);
+    const staleUntil = expiresAt + (shared ? STALE_MS : 0);
+    const refreshed = { value, expiresAt, staleUntil, freshness };
+    if (expiresAt > fetchedAt) {
+      remember(key, refreshed);
+      if (shared) {
+        const write = () => shared.set(sharedKey, refreshed, { px: staleUntil - Date.now() });
+        if (options.staleWhileRefreshing) waitUntil(write().catch(() => null));
+        else await timeDependency('redis', write).catch(() => null);
+      }
+    }
+    return refreshed;
   }
 
-  const fetchedAt = Date.now();
-  if (value == null) return useStale() ?? { value, expiresAt: fetchedAt, staleUntil: fetchedAt };
-  const freshness = fromSource ? {
-    sourceFetchedAt: Math.min(fetchedAt, scope.freshness?.sourceFetchedAt ?? Infinity),
-    sourceFreshUntil: Math.min(fetchedAt + ttlMs, scope.freshness?.sourceFreshUntil ?? Infinity),
-  } : scope.freshness;
-  const expiresAt = Math.min(fetchedAt + ttlMs, freshness?.sourceFreshUntil ?? Infinity);
-  const staleUntil = expiresAt + (shared ? STALE_MS : 0);
-  const refreshed = { value, expiresAt, staleUntil, freshness };
-  if (expiresAt > fetchedAt) {
-    remember(key, refreshed);
-    if (shared) {
-      await timeDependency('redis', () => shared.set(sharedKey, refreshed, { px: staleUntil - Date.now() })).catch(() => null);
-    }
+  // Retain the source deadline on the fallback so neither CDN can cache it as fresh.
+  const fallback = options.staleWhileRefreshing ? useStale() : undefined;
+  if (fallback) {
+    waitUntil(refreshFromSource().catch(() => null));
+    return fallback;
   }
-  return refreshed;
+  return refreshFromSource();
 }
 
-export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>, fromSource = false): Promise<T> {
+export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>, options: CacheOptions = {}): Promise<T> {
   readsSinceCleanup += 1;
   if (readsSinceCleanup >= 64) {
     readsSinceCleanup = 0;
@@ -110,7 +130,7 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 
   let request = pending.get(key) as Promise<Entry<T>> | undefined;
   if (!request) {
-    request = refresh(key, ttlMs, fn, fromSource, hit).finally(() => pending.delete(key));
+    request = refresh(key, ttlMs, fn, options, hit).finally(() => pending.delete(key));
     pending.set(key, request);
   }
   const result = await request;
@@ -119,5 +139,9 @@ export async function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>
 }
 
 export function cachedSource<T>(key: string, ttlMs: number, fn: () => Promise<T>) {
-  return cached(key, ttlMs, fn, true);
+  return cached(key, ttlMs, fn, { fromSource: true });
+}
+
+export function cachedCatalogSnapshot<T>(key: string, ttlMs: number, fn: () => Promise<T>) {
+  return cached(key, ttlMs, fn, { fromSource: true, staleWhileRefreshing: true });
 }

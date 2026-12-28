@@ -15,19 +15,21 @@ import {
   musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS, catalogCacheDirectives, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
-import { artistTrackPage, catalogArtistProfile, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
-import { cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
+import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { cachedCatalogSnapshot, cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
+import { settleCatalogSections } from '../lib/catalog-sections.js';
 import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreCatalogPage, genreTrackPage } from '../lib/genre-ranking.js';
 import { musicChart, recentChartAlbums } from '../lib/music-charts.js';
 import { findGenre, listGenres } from '../lib/genres.js';
 import * as itunes from '../lib/itunes-provider.js';
 import { withinRateLimit, clientIp } from '../lib/rate-limit.js';
 
-export const catalog = new Hono();
+export const catalog = new Hono<{ Variables: { catalogStartedAt: number } }>();
 
 catalog.use('*', (_c, next) => withCatalogFreshness(next));
 
 catalog.use('*', async (c, next) => {
+  c.set('catalogStartedAt', performance.now());
   if (!(await withinRateLimit(`catalog:${clientIp(c)}`, 120, 60 * 1000))) {
     return c.json(fail('too many requests, try again shortly'), 429);
   }
@@ -247,19 +249,26 @@ catalog.get('/genres/:slug/catalog', async (c) => {
   const genre = await findGenre(parsed.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
   const { offset } = query.data;
-  const [page, albums] = await Promise.all([
-    genreCatalogPage(genre, offset),
-    offset === 0 ? genreAlbums(genre) : [],
-  ]);
+  const tracks = genreCatalogPage(genre, offset);
+  const { primary: page, secondary: albums } = offset === 0
+    ? await settleCatalogSections(tracks, genreAlbums(genre), c.get('catalogStartedAt'))
+    : { primary: await tracks, secondary: [] };
 
-  if (!page) return catalogUnavailable(c);
-  if (albums) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
+  if (!page && !albums?.length) return catalogUnavailable(c);
+  if (page && albums) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   else c.header('Cache-Control', 'no-store');
-  return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [], albumsAvailable: albums !== null }));
+  return c.json(ok({
+    genre: { slug: genre.slug, label: genre.label },
+    tracks: page?.tracks ?? [],
+    hasMore: page?.hasMore ?? false,
+    tracksAvailable: Boolean(page),
+    albums: albums ?? [],
+    albumsAvailable: Boolean(albums),
+  }));
 });
 
 function genreAlbums(genre: { slug: string; terms: string[] }) {
-  return cachedSource(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8));
+  return cachedCatalogSnapshot(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8));
 }
 
 catalog.get('/genres/:slug/tracks', async (c) => {
@@ -345,11 +354,16 @@ catalog.get('/artists/:id/profile', async (c) => {
   if (!country.success) return c.json(fail('invalid country code'), 400);
 
   const { id } = parsed.data;
-  const profile = await catalogArtistProfile(id, country.data);
-  if (!profile) return catalogUnavailable(c);
-  if (!profile.artist) return c.json(fail('artist not found'), 404);
-  setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
-  return c.json(ok(profile));
+  const { primary: identity, secondary: albums } = await settleCatalogSections(
+    catalogArtist(id, country.data).then((artist) => ({ artist })),
+    catalogArtistAlbums(id, country.data),
+    c.get('catalogStartedAt'),
+  );
+  if (!identity || identity.artist === null) return catalogUnavailable(c);
+  if (!identity.artist) return c.json(fail('artist not found'), 404);
+  if (albums) setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-artists', `artist-${id}`]);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({ artist: identity.artist, albums: albums ?? [], albumsAvailable: Boolean(albums) }));
 });
 
 catalog.get('/artists/:id', async (c) => {

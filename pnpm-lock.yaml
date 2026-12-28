@@ -44,6 +44,9 @@ importers:
       '@upstash/redis':
         specifier: ^1.41.1
         version: 1.41.1
+      '@vercel/functions':
+        specifier: 4.0.7
+        version: 4.0.7
       dotenv:
         specifier: ^16.4.7
         version: 16.6.1
