@@ -32,8 +32,8 @@ cache invalidation.
 |---------|-------------|
 | 🔎 **Music search** | Search songs, albums, and artists with live suggestions and a full results page |
 | ➕ **Load more** | Load 10 additional songs at a time on the search results page |
-| 📈 **Charts** | Browse trending songs and new releases from Apple’s charts feed |
-| 🎸 **Genres** | Explore curated song and album results across 10 genres |
+| 📈 **Charts** | Browse ranked songs, albums, and artists by Apple Music storefront |
+| 🎸 **Genres** | Browse the API-provided genre directory, song catalogs, and listening rankings |
 | 🎵 **Song details** | View a song's artist, album, genre, and duration |
 | 👤 **Artist profiles** | View artist details, top tracks, and albums |
 | 💿 **Album tracklists** | Open an album to browse its tracks and available previews |
@@ -195,7 +195,7 @@ corepack enable
 corepack prepare pnpm@11.24.0 --activate
 ```
 
-### Install and configure
+### Local development
 
 ```bash
 git clone https://github.com/phucnguyne/Discovery-Music.git
@@ -203,62 +203,42 @@ cd Discovery-Music
 pnpm install
 ```
 
-Create `apps/api/.env` with a JWT secret and the local web origin:
-
-```dotenv
-JWT_SECRET=replace-with-a-long-random-secret
-WEB_ORIGIN=http://localhost:4321
-```
-
-For example, generate a secret with:
-
-```bash
-node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
-```
-
-By default the API creates a local, file-backed PGlite database under
-`apps/api/data/`. No database server or Docker setup is needed. To use a
-PostgreSQL server instead, add its connection string:
-
-```dotenv
-DATABASE_URL=postgresql://user:password@host:5432/database
-```
-
-Apply the checked-in database migrations before starting the API.
-
-```bash
-pnpm --filter @music/api db:migrate
-```
-
-When changing the schema, run `pnpm --filter @music/api db:generate` and commit
-the generated SQL and metadata under `apps/api/drizzle/` with the schema change.
-
-Create `apps/web/.env` (or copy `apps/web/.env.example`) and set the API URL:
-
-```dotenv
-PUBLIC_API_BASE_URL=http://localhost:4322
-# Optional: public website origin for canonical and Open Graph URLs
-# PUBLIC_SITE_URL=https://music.example.com
-```
-
-### Start the application
-
-Run both apps together:
-
-```bash
-pnpm dev
-```
-
-Or run each app in a separate terminal:
+Start the services in separate terminals:
 
 ```bash
 pnpm dev:api
 pnpm dev:web
 ```
 
-Open [http://localhost:4321](http://localhost:4321). The API listens on
-[http://localhost:4322](http://localhost:4322) by default. Run the migration
-command once when setting up a new local database.
+Open [the web app](http://localhost:4321) or [the API health check](http://localhost:4322/health).
+`pnpm dev` starts both services together. The default setup creates a PGlite
+database under `apps/api/data/`, applies the checked-in migrations and generates
+a development session secret at startup. The web app defaults to the local API.
+
+Set `JWT_SECRET` in `apps/api/.env` if you want a fixed development secret.
+For an external PostgreSQL database, set `DATABASE_URL` in `apps/api/.env` and
+explicitly run `pnpm --filter @music/api db:migrate` against that database.
+For a different browser-facing API, set `PUBLIC_API_BASE_URL` in `apps/web/.env`.
+
+When changing the schema, run `pnpm --filter @music/api db:generate` and commit
+the generated SQL and metadata under `apps/api/drizzle/` with the schema change.
+
+### Docker demo
+
+From the monorepo root, build and start the two demo images:
+
+```bash
+docker compose up --build -d --wait
+```
+
+The images are `discovery-music-api:demo` and `discovery-music-web:demo`.
+Open [the web app](http://localhost:4321) or [the API health check](http://localhost:4322/health).
+The API applies its PGlite migrations at startup and stores demo data in the
+`demo-data` volume. The web container uses the internal API address for SSR and
+the account proxy. Its browser-facing catalog API uses port 4322 on localhost.
+
+Stop the demo with `docker compose down`. The data volume is retained for the
+next run. The demo and native dev servers use the same host ports.
 
 ### Build and typecheck
 
@@ -290,6 +270,8 @@ The API is served by `apps/api`. Routes return JSON using the shape
 | GET | `/catalog/charts/new-releases?country=us` | New-release albums |
 | GET | `/catalog/tracks/:id` | Song details |
 | GET | `/catalog/genres/:slug` | Songs and albums for a known genre |
+| GET | `/catalog/genres` | Genre directory from Apple with built-in fallbacks |
+| GET | `/catalog/genres/:slug/catalog` | Paginated catalog songs and first-page albums |
 | GET | `/catalog/artists/:id` | Artist profile, albums, and top tracks |
 | GET | `/catalog/artists/:id/tracks?offset=10` | Retrieve the next 10 artist tracks |
 | GET | `/catalog/albums/:id` | Album details and tracklist |
@@ -351,15 +333,17 @@ Run the local checks with the following commands.
 pnpm typecheck
 pnpm build
 pnpm test:integration
+pnpm exec playwright-core install chromium
+pnpm test:browser
 ```
 
 `pnpm test:integration` runs the migration command twice on a temporary PGlite
 database. It then exercises account, library, and catalog routes with fixture
 data.
 
-The [CI workflow](.github/workflows/ci.yml) runs these checks on pull requests
-and pushes to `main`. It also applies the migrations twice to a disposable
-PostgreSQL database.
+The [CI workflow](.github/workflows/ci.yml) runs these checks on Node 22 for pull
+requests and pushes to `main`. It tests account and player interactions in
+Chromium and applies the migrations twice to a disposable PostgreSQL database.
 
 Run the smoke tests against the public Vercel deployments.
 
@@ -412,16 +396,20 @@ sets the output directory to `dist`. The
      and Open Graph URLs.
 
 4. Choose a Vercel function region near the PostgreSQL region. Run the
-   [deployment smoke tests](#-validation) after deploying both projects. Update
-   the environment variables to the final custom domains before switching DNS.
+   [deployment smoke tests](#-validation) after confirming both production
+   deployments show the expected Git SHA. Check `/ready` for PostgreSQL and Redis,
+   then read a storefront chart through the API and web. Compare `X-Vercel-Cache`,
+   `Age`, `X-Catalog-Source-Fetched-At` and `X-Catalog-Fresh-Until` on repeated requests.
+   Update the environment variables to the final custom domains before switching DNS.
 
 ### Rendering and caching
 
-- The home page and song, artist, album, and genre pages render on the server.
-  Their public HTML and catalog API responses use Vercel CDN cache headers
-  with `stale-while-revalidate`. The home and genre pages are fresh for
-  15 minutes, and song, album, and artist details for 30 minutes. The search
-  API uses a one-minute cache.
+- The home, charts, search results, song, artist, album, and genre pages
+  render on the server. Redis and the two Vercel CDNs share a source deadline.
+  Catalog source TTLs are one minute for search, 15 minutes for charts and
+  genre contents, 30 minutes for song, album, and artist metadata, and 24
+  hours for the genre directory. Regional catalog lookups use separate
+  cache keys by storefront.
 - Responses carry Vercel cache tags such as `artist-<id>`,
   `album-<id>`, `catalog-artists`, and `catalog-albums`. To make updated
   public data visible before its TTL expires, invalidate tags from the
@@ -435,9 +423,10 @@ sets the output directory to `dist`. The
   Replace the example IDs with the target catalog ID. Run invalidation against
   both web and API projects when refreshing a detail page and its API data.
   Tag invalidation serves stale data while the next request refreshes it.
-- Home recommendations load in a React island when the section becomes
-  visible. Account, profile, and library pages load personal data in the
-  browser, and the API returns it with `Cache-Control: private, no-store`.
+- Search suggestions, artist Top Songs, and genre listening ranks use React
+  islands. Home recommendations load when their section becomes visible.
+  Account, profile, and library islands share a browser session check through
+  the same-origin `/api` proxy. Personal responses use `Cache-Control: private, no-store`.
 - The persistent React audio player stays in the browser. Audio is fetched
   directly from the catalog provider or media storage, never streamed through
   a Vercel function.
