@@ -4,10 +4,10 @@ import { captureCatalogFreshness } from './cache';
 
 const CATALOG_TIMEOUT_MS = 3_000;
 
-export function catalogApi(headers: Headers) {
+export function catalogApi(headers: Headers, timeoutMs = CATALOG_TIMEOUT_MS) {
   return createMusicApiClient({
     baseUrl: serverApiOrigin,
-    timeoutMs: CATALOG_TIMEOUT_MS,
+    timeoutMs,
     fetchImpl: async (request, init) => {
       const start = performance.now();
       try {

@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const apiPort = Number(process.env.PORT);
 const origin = `http://127.0.0.1:${apiPort}`;
@@ -72,6 +73,16 @@ wave.writeUInt16LE(16, 34);
 wave.write('data', 36);
 wave.writeUInt32LE(wave.length - 44, 40);
 const fixture = new Hono();
+const slowHomeRequests = new Set();
+fixture.post('/fixture/slow-home', (c) => {
+  slowHomeRequests.add('/catalog/charts/trending');
+  slowHomeRequests.add('/catalog/charts/new-releases');
+  return c.body(null, 204);
+});
+fixture.use('/catalog/charts/*', async (c, next) => {
+  if (slowHomeRequests.delete(c.req.path)) await delay(3_000);
+  await next();
+});
 fixture.get('/fixture/preview.wav', () => new Response(wave, { headers: { 'Content-Type': 'audio/wav' } }));
 fixture.get('/fixture/cover.png', () => new Response(Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7iEAAAAASUVORK5CYII=', 'base64',

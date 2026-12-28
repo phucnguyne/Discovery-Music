@@ -87,6 +87,39 @@ async function openPage(t) {
   return page;
 }
 
+test('home recovers slow catalog sections on the first visit without reloading', async (t) => {
+  const page = await openPage(t);
+  let trendingAttempts = 0;
+  let documentLoads = 0;
+  page.on('request', (request) => {
+    if (request.resourceType() === 'document' && request.url() === web + '/') documentLoads++;
+  });
+  await page.route('**/home/catalog?section=tracks', (route) => {
+    trendingAttempts++;
+    return trendingAttempts === 1 ? route.fulfill({ status: 503 }) : route.continue();
+  });
+  assert.equal((await page.request.post(`${api}/fixture/slow-home`)).status(), 204);
+
+  const home = await page.goto(web + '/');
+  assert.equal(home.status(), 200);
+  assert.equal(home.headers()['cache-control'], 'no-store');
+  const initialHtml = await home.text();
+  assert.match(initialHtml, /<home-catalog-panel data-section="tracks"/);
+  assert.match(initialHtml, /<home-catalog-panel data-section="albums"/);
+  const albums = page.locator('[data-home-catalog-content="albums"]');
+  const trending = page.locator('[data-home-catalog-content="tracks"]');
+  await albums.getByRole('link', { name: 'Fixture Album', exact: true }).waitFor();
+  await trending.getByRole('link', { name: 'Fixture Song 1', exact: true }).waitFor();
+  assert.equal(documentLoads, 1);
+  assert.equal(trendingAttempts, 2);
+  assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
+
+  const warm = await page.request.get(web + '/');
+  assert.equal(warm.status(), 200);
+  assert.match(warm.headers()['cache-control'], /s-maxage=/);
+  assert.doesNotMatch(await warm.text(), /<home-catalog-panel /);
+});
+
 test('anonymous charts skip favorites and support pagination', async (t) => {
   const page = await openPage(t);
   const accountRequests = [];
