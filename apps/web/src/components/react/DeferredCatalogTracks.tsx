@@ -60,7 +60,7 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
           }}>Try again</button>
         </div>
       )}
-      {ranked && <p className="empty-state">{hasPlays ? 'Ranked by plays on Discovery Music.' : 'No Discovery Music plays recorded for this period yet.'}</p>}
+      {hasPlays && <p className="empty-state">Ranked by plays on Discovery Music.</p>}
       {page && page.tracks.length > 0 ? (
         <SearchTracks
           key={load.status === 'ready' ? 'loaded' : 'catalog'}
