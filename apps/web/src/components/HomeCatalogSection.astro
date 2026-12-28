@@ -1,0 +1,74 @@
+---
+import AlbumCard from './AlbumCard.astro';
+import Hero from './Hero.astro';
+import SectionHeader from './SectionHeader.astro';
+import TrackRow from './TrackRow.astro';
+import type { Album, Track } from '@music/types';
+
+type Props = { section: 'tracks'; items?: Track[] } | { section: 'albums'; items?: Album[] };
+const props = Astro.props;
+
+const title = props.section === 'tracks' ? 'Trending tracks' : 'Recent albums in Apple charts';
+const albums = props.section === 'albums' ? props.items : undefined;
+const tracks = props.section === 'tracks' ? props.items : undefined;
+---
+
+{!props.items ? (
+  <home-catalog-panel data-section={props.section}>
+    <section class="section">
+      <SectionHeader title={title} />
+      <div class="empty-state catalog-placeholder">
+        <p role="status" data-home-catalog-status>Loading {title.toLowerCase()}…</p>
+        <button type="button" class="pill" hidden data-home-catalog-retry>Try again</button>
+        <noscript><a class="pill" href="/" data-astro-reload>Reload</a></noscript>
+      </div>
+    </section>
+  </home-catalog-panel>
+) : (
+  <div data-home-catalog-content={props.section}>
+    {tracks && <Hero track={tracks[0] ?? null} />}
+    <section class="section">
+      {tracks
+        ? <SectionHeader eyebrow="Right now" title={title} seeAllHref="/charts" />
+        : <SectionHeader title={title} />}
+      {tracks && (tracks.length > 1 ? (
+        <div class="track-list">
+          {tracks.slice(1, 9).map((track, index) => (
+            <TrackRow
+              index={index + 1}
+              title={track.title}
+              artist={track.artistName}
+              artistId={track.artistId}
+              genre={track.genre}
+              album={track.albumTitle}
+              artwork={track.coverUrl}
+              trackId={track.id}
+              previewUrl={track.previewUrl}
+              durationMs={track.durationMs}
+            />
+          ))}
+        </div>
+      ) : tracks.length === 0 && <p class="empty-state">No trending tracks to show right now.</p>)}
+      {albums && (albums.length > 0 ? (
+        <div class="grid-cards">
+          {albums.map((album) => (
+            <AlbumCard
+              title={album.title}
+              subtitle={album.artistName}
+              artistId={album.artistId}
+              artwork={album.coverUrl}
+              href={`/album/${album.id}`}
+            />
+          ))}
+        </div>
+      ) : <p class="empty-state">No albums to show right now.</p>)}
+    </section>
+  </div>
+)}
+
+<style>
+  home-catalog-panel { display: block; }
+  .catalog-placeholder { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .catalog-placeholder [hidden] { display: none; }
+  .track-list { display: flex; flex-direction: column; gap: 2px; }
+</style>
