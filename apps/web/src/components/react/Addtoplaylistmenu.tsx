@@ -100,12 +100,12 @@ export default function AddToPlaylistMenu() {
     if (!newName.trim() || !track) return;
     setCreating(true);
     try {
-      const created = await api.createPlaylist(newName.trim());
+      const created = await api.createPlaylist(newName.trim(), toTrack(track));
       setPlaylists((prev) => [created, ...(prev ?? [])]);
       setNewName('');
-      await handleAdd(created.id);
+      setAddedTo((prev) => new Set(prev).add(created.id));
     } catch {
-      // leave the typed name in place so they can retry
+      setLoadError(true);
     } finally {
       setCreating(false);
     }

@@ -52,6 +52,8 @@ const searchQuery = Astro.url.searchParams.get('from') === 'search'
   ? Astro.url.searchParams.get('q')?.trim()
   : undefined;
 const artistBackHref = searchQuery ? `/search?q=${encodeURIComponent(searchQuery)}` : undefined;
+const moreSongs = new URL(Astro.url);
+moreSongs.searchParams.set('sort', 'recent');
 const albumHref = (albumId: string) =>
   withStorefront(`/album/${albumId}?from=artist${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`, country);
 ---
@@ -86,7 +88,7 @@ const albumHref = (albumId: string) =>
     <noscript><button class="pill" type="submit">Sort</button></noscript>
   </form>
 
-  <DeferredCatalogTracks client:load source={{ kind: 'artist', id: artist.id, sort, country }} />
+  <DeferredCatalogTracks client:load source={{ kind: 'artist', id: artist.id, sort, country, moreHref: sort === 'popular' ? moreSongs.pathname + moreSongs.search : undefined }} />
 
   <section class="section">
     <SectionHeader title="Albums" />

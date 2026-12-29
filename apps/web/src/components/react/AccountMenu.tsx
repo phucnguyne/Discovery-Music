@@ -1,3 +1,4 @@
+import ProfileAvatar from './ProfileAvatar';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import type { User } from '@music/types';
@@ -87,7 +88,7 @@ export default function AccountMenu() {
         aria-haspopup="menu"
         onClick={() => setOpen((isOpen) => !isOpen)}
       >
-        <span className="account-menu__avatar">{user.displayName.slice(0, 1).toUpperCase()}</span>
+        <ProfileAvatar className="account-menu__avatar" avatar={user.avatar} name={user.displayName} />
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
           <path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>

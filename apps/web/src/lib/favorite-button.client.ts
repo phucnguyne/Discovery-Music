@@ -1,7 +1,7 @@
 // src/lib/favorite-button.client.ts
 // Loaded once from Layout.astro, same pattern as playing-indicator.client.
 import { api } from './api';
-import { MusicApiError } from '@music/api-client';
+import { setTrackFavorite, subscribeFavorites } from './favorite-mutation.client';
 
 // Runs after every Astro view transition ('astro:page-load' fires once on
 // the initial load too), since each navigation renders a fresh batch of
@@ -26,50 +26,24 @@ document.addEventListener('astro:page-load', () => {
   syncFavoriteButtons(document.querySelectorAll<HTMLButtonElement>('[data-favorite-button]'));
 });
 
-// Delegated click handler — survives navigations the same way the play
-// button's does (see playing-indicator.client.ts), since `document` itself
-// is never replaced by Astro's view transitions.
-document.addEventListener('click', async (e) => {
-  const btn = (e.target as HTMLElement)?.closest<HTMLButtonElement>('[data-favorite-button]');
-  if (!btn) return;
-
-  const trackId = btn.dataset.trackId;
-  if (!trackId) return;
-
-  if (!await api.me()) {
-    window.location.href = '/login';
-    return;
-  }
-  if (btn.disabled) return;
-  btn.disabled = true;
-  const wasFavorited = btn.getAttribute('aria-pressed') === 'true';
-  // Optimistic: flip immediately, revert only if the request fails — a
-  // heart toggle should feel instant, not wait on a round trip.
-  btn.setAttribute('aria-pressed', String(!wasFavorited));
-  btn.dataset.favoriteChanged = 'true';
-
-  try {
-    if (wasFavorited) {
-      await api.removeFavorite(trackId);
-    } else {
-      await api.addFavorite({
-        id: trackId,
-        title: btn.dataset.title ?? '',
-        artistId: btn.dataset.artistId ?? '',
-        artistName: btn.dataset.artist ?? '',
-        albumTitle: btn.dataset.album || undefined,
-        coverUrl: btn.dataset.artwork ?? '',
-        previewUrl: btn.dataset.preview || undefined,
-        durationMs: btn.dataset.duration ? Number(btn.dataset.duration) : undefined,
-        genre: btn.dataset.genre || undefined,
-      });
+subscribeFavorites(({ id, favorited }) => {
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-favorite-button]')) {
+    if (button.dataset.trackId === id) {
+      button.setAttribute('aria-pressed', String(favorited));
+      button.dataset.favoriteChanged = 'true';
     }
-  } catch (err) {
-    btn.setAttribute('aria-pressed', String(wasFavorited)); // revert on failure
-    if (err instanceof MusicApiError && err.status === 401) {
-      window.location.href = '/login';
-    }
-  } finally {
-    btn.disabled = false;
   }
+});
+
+document.addEventListener('click', (event) => {
+  const button = (event.target as Element)?.closest<HTMLButtonElement>('[data-favorite-button]');
+  const id = button?.dataset.trackId;
+  if (!button || !id) return;
+  const track = button.dataset;
+  const current = button.getAttribute('aria-pressed') === 'true';
+  void setTrackFavorite({
+    id, title: track.title ?? '', artistId: track.artistId ?? '', artistName: track.artist ?? '',
+    albumTitle: track.album || undefined, coverUrl: track.artwork ?? '', previewUrl: track.preview || undefined,
+    durationMs: track.duration ? Number(track.duration) : undefined, genre: track.genre || undefined,
+  }, !current, current);
 });

@@ -187,8 +187,8 @@ async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArt
   return Array.isArray(data?.results) ? data.results : null;
 }
 
-export async function searchTracks(term: string, limit = 12): Promise<Track[] | null> {
-  const results = await searchMusic<RawTrack>(term, 'song', limit);
+export async function searchTracks(term: string, limit = 12, country?: string): Promise<Track[] | null> {
+  const results = await searchMusic<RawTrack>(term, 'song', limit, country);
   return results?.filter((r) => r.wrapperType === 'track').map(toTrack) ?? null;
 }
 

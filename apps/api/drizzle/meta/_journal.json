@@ -36,6 +36,13 @@
       "when": 1798372074271,
       "tag": "0004_genre_ranking_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798559954869,
+      "tag": "0005_profile_avatar_and_personal_listening",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,7 @@ import CatalogRetry from '../../components/CatalogRetry.astro';
 import { catalogApi } from '../../lib/catalog-api.server';
 import { MusicApiError } from '@music/api-client';
 import { setPublicCatalogCache } from '../../lib/cache';
-import { DEFAULT_GENRE_PERIOD, GENRES, GENRE_PERIODS, type GenrePeriod } from '@music/types';
+import { GENRES } from '@music/types';
 
 export const prerender = false;
 
@@ -19,10 +19,6 @@ const { slug } = Astro.params;
 if (!slug) {
   return Astro.redirect('/404');
 }
-
-const periodLabels: Record<GenrePeriod, string> = { week: 'Past week', month: 'Past month', all: 'All time' };
-const requestedPeriod = Astro.url.searchParams.get('period');
-const period = GENRE_PERIODS.find((value) => value === requestedPeriod) ?? DEFAULT_GENRE_PERIOD;
 
 let label = GENRES.find((genre) => genre.slug === slug)?.label ?? slug.replaceAll('-', ' ');
 let catalog: Awaited<ReturnType<typeof api.genreCatalog>> | undefined;
@@ -56,17 +52,8 @@ try {
 
   <FeaturedGenres variant="chips" />
 
-  <nav class="genre-periods" aria-label="Listening period">
-    {GENRE_PERIODS.map((value) => (
-      <a
-        class:list={['pill', { 'is-active': value === period }]}
-        href={`/genre/${slug}?period=${value}`}
-        aria-current={value === period ? 'page' : undefined}
-      >{periodLabels[value]}</a>
-    ))}
-  </nav>
   {catalog && <DeferredCatalogTracks client:load source={{
-    kind: 'genre', slug, period, tracks: catalog.tracks, hasMore: catalog.hasMore, tracksAvailable: catalog.tracksAvailable,
+    kind: 'genre', slug, tracks: catalog.tracks, hasMore: catalog.hasMore, tracksAvailable: catalog.tracksAvailable,
   }} />}
 
   {catalog && (catalog.tracks.length > 0 || catalog.albums.length > 0 || !catalog.albumsAvailable) && (
@@ -88,12 +75,3 @@ try {
     </section>
   )}
 </Layout>
-
-<style>
-  .genre-periods {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 22px;
-  }
-</style>

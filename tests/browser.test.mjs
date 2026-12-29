@@ -139,13 +139,18 @@ test('anonymous charts skip favorites and support pagination', async (t) => {
   assert.deepEqual(accountRequests, ['/api/auth/me']);
 });
 
-test('genre with no ranked plays shows the song list without a play-count notice', async (t) => {
+test('genre displays catalog songs without fetching listening rankings', async (t) => {
   const page = await openPage(t);
-  await page.goto(`${web}/genre/pop?period=month`);
+  const rankingRequests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/catalog/genres/pop/tracks')) rankingRequests.push(request.url());
+  });
+  await page.goto(`${web}/genre/pop`);
   const tracks = page.locator('[data-deferred-tracks]');
   await tracks.getByRole('button', { name: 'Load more songs' }).waitFor();
   await tracks.getByRole('link', { name: 'Fixture Song 1', exact: true }).waitFor();
-  assert.equal(await tracks.getByText('No Discovery Music plays recorded for this period yet.', { exact: true }).count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: 'Listening period' }).count(), 0);
+  assert.deepEqual(rankingRequests, []);
 });
 
 test('logs in, creates a playlist and shows saved favorites after Astro navigation', async (t) => {
@@ -168,8 +173,9 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
     if (new URL(request.url()).pathname === '/api/auth/me') meRequests.push(request.url());
   });
   const nav = page.getByRole('navigation', { name: 'Primary' });
+  const firstTrack = { trackId: '1001', title: 'Fixture Song 2', artistId: '501', artistName: 'Sơn Tùng Fixture' };
   for (let i = 1; i <= 21; i++) {
-    const response = await page.request.post(`${web}/api/me/playlists`, { data: { name: `Fixture playlist ${i}` } });
+    const response = await page.request.post(`${web}/api/me/playlists`, { data: { name: `Fixture playlist ${i}`, track: firstTrack } });
     assert.equal(response.status(), 201);
   }
   await nav.getByRole('link', { name: 'Playlists' }).click();
@@ -177,10 +183,30 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
   await page.getByRole('button', { name: 'Load more playlists' }).click();
   await page.getByRole('link', { name: /^Fixture playlist 1\b/ }).waitFor();
   await page.getByPlaceholder('New playlist name').fill('Local browser playlist');
-  await page.getByRole('button', { name: 'Create playlist' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Create playlist', exact: true }).isDisabled(), true);
+  await page.getByRole('searchbox', { name: 'Search for a first song' }).fill('fixture');
+  await page.getByRole('button', { name: 'Find song' }).click();
+  await page.getByRole('combobox', { name: 'First song', exact: true }).selectOption('1000');
+  await page.getByRole('button', { name: 'Create playlist', exact: true }).click();
   await page.getByRole('link', { name: /Local browser playlist/ }).waitFor();
   await nav.getByRole('link', { name: 'Charts' }).click();
   const heart = page.locator('[data-favorite-button][data-track-id="1000"]').first();
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const slowWrite = async (route) => {
+    if (route.request().method() === 'POST') await gate.promise;
+    await route.continue();
+  };
+  await page.route('**/api/me/favorites', slowWrite);
+  const removed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/favorites/1000'
+    && response.request().method() === 'DELETE' && response.ok());
+  await heart.click();
+  assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+  await heart.click();
+  assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+  gate.resolve();
+  await removed;
+  await page.unroute('**/api/me/favorites', slowWrite);
   const saved = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/favorites'
     && response.request().method() === 'POST' && response.ok());
   await heart.click();
@@ -197,6 +223,30 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
   await picker.getByRole('button', { name: /^Fixture playlist 1\b/ }).click();
   await picker.getByText('Added ✓').waitFor();
   assert.equal(meRequests.length, 0);
+});
+
+test('uploads an avatar and removes a song from personal listening history', async (t) => {
+  const page = await openPage(t);
+  const credentials = { email: 'profile-browser@example.test', password: 'browser-password-2026', displayName: 'Profile Listener' };
+  assert.equal((await page.request.post(`${web}/api/auth/signup`, { data: credentials })).status(), 201);
+  await page.goto(`${web}/account`);
+  await page.getByLabel('Upload a photo').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQmNAARAwQCgAdzgSBHWZqAwAAAABJRU5ErkJggg==', 'base64'),
+  });
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByText('Saved.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: /View profile/ }).click();
+  assert.match(await page.locator('.profile-hero__avatar img').getAttribute('src'), /^data:image\/jpeg;base64,/);
+
+  const listen = { trackId: '1000', title: 'Fixture Song 1', artistId: '501', artistName: 'Sơn Tùng Fixture' };
+  assert.equal((await page.request.post(`${web}/api/me/listening-events`, { data: listen })).status(), 201);
+  await page.getByRole('link', { name: /Your most played/ }).click();
+  await page.getByText('1 play', { exact: true }).waitFor();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Recently played' }).click();
+  await page.getByRole('button', { name: 'Remove Fixture Song 1 from recently played' }).click();
+  await page.getByText(/Nothing played yet/).waitFor();
 });
 
 test('honors an early Play click, keeps seek time when paused and preserves the player', async (t) => {

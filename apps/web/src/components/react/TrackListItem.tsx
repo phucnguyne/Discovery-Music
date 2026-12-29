@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import { api } from '../../lib/api';
-import { MusicApiError } from '@music/api-client';
+import { useEffect, useState } from 'react';
+import { setTrackFavorite, subscribeFavorites } from '../../lib/favorite-mutation.client';
 import { dispatchAddToPlaylistRequest } from '../../lib/events';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import type { Track } from '@music/types';
@@ -15,6 +14,7 @@ interface Props {
   metaOverride?: string;
   onRemove?: () => void;
   removeLabel?: string;
+  removeDisabled?: boolean;
   /** Fires after a favorite toggle actually succeeds (not on optimistic
    * flip, not on revert-after-failure) — lets a page like /favorites drop
    * a track from its own list the moment it's genuinely unfavorited. */
@@ -28,22 +28,20 @@ export default function TrackListItem({
   metaOverride,
   onRemove,
   removeLabel,
+  removeDisabled,
   onFavoriteChange,
 }: Props) {
   const [favorited, setFavorited] = useState(Boolean(initialFavorited));
+  useEffect(() => { setFavorited(Boolean(initialFavorited)); }, [initialFavorited]);
+  useEffect(() => subscribeFavorites((change) => {
+    if (change.id !== track.id) return;
+    setFavorited(change.favorited);
+    if (change.confirmed) onFavoriteChange?.(change.favorited);
+  }), [track.id, onFavoriteChange]);
   const playable = Boolean(track.previewUrl);
 
-  async function handleToggleFavorite() {
-    const next = !favorited;
-    setFavorited(next); // optimistic
-    try {
-      if (next) await api.addFavorite(track);
-      else await api.removeFavorite(track.id);
-      onFavoriteChange?.(next);
-    } catch (err) {
-      setFavorited(!next); // revert
-      if (err instanceof MusicApiError && err.status === 401) window.location.href = '/login';
-    }
+  function handleToggleFavorite() {
+    void setTrackFavorite(track, !favorited, favorited);
   }
 
   function handleAddToPlaylist() {
@@ -126,7 +124,7 @@ export default function TrackListItem({
       )}
 
       {onRemove && (
-        <button type="button" className="tli__remove" onClick={onRemove} aria-label={removeLabel ?? 'Remove'}>
+        <button type="button" className="tli__remove" onClick={onRemove} disabled={removeDisabled} aria-label={removeLabel ?? 'Remove'}>
           ×
         </button>
       )}

@@ -9,46 +9,11 @@ const { variant } = Astro.props;
 const path = Astro.url.pathname.replace(/\/$/, '');
 ---
 
-<ul class:list={['featured-genres', `featured-genres--${variant}`]} data-featured-genres aria-label="Featured genres">
+<ul class:list={['featured-genres', `featured-genres--${variant}`]} aria-label="Featured genres">
   {GENRES.slice(0, 6).map(({ slug, label }) => (
     <li><a href={`/genre/${slug}`} aria-current={path === `/genre/${slug}` ? 'page' : undefined}>{label}</a></li>
   ))}
 </ul>
-
-<script>
-  import { api } from '../lib/api';
-
-  let recent: ReturnType<typeof api.featuredGenres> | undefined;
-  let refreshAt = 0;
-
-  document.addEventListener('astro:page-load', async () => {
-    const lists = document.querySelectorAll<HTMLUListElement>('[data-featured-genres]');
-    if (lists.length === 0) return;
-    if (!recent || Date.now() >= refreshAt) {
-      recent = api.featuredGenres();
-      refreshAt = Date.now() + 5 * 60_000;
-    }
-    try {
-      const genres = await recent;
-      if (genres.length === 0) return;
-      const path = location.pathname.replace(/\/$/, '');
-      for (const list of lists) {
-        if (!list.isConnected || list.contains(document.activeElement)) continue;
-        list.replaceChildren(...genres.map(({ slug, label }) => {
-          const item = document.createElement('li');
-          const link = document.createElement('a');
-          link.href = `/genre/${encodeURIComponent(slug)}`;
-          link.textContent = label;
-          if (path === link.pathname) link.setAttribute('aria-current', 'page');
-          item.append(link);
-          return item;
-        }));
-      }
-    } catch {
-      refreshAt = Date.now() + 30_000;
-    }
-  });
-</script>
 
 <style>
   .featured-genres { list-style: none; margin: 0; padding: 0; }

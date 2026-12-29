@@ -76,18 +76,6 @@ export type MusicChartPage = {
   }
 }[MusicChartKind];
 
-export const GENRE_PERIODS = ['week', 'month', 'all'] as const;
-export type GenrePeriod = typeof GENRE_PERIODS[number];
-export const DEFAULT_GENRE_PERIOD: GenrePeriod = 'month';
-
-export type GenreTrack = Track & { playCount: number };
-
-export interface GenreTrackPage {
-  tracks: GenreTrack[];
-  hasMore: boolean;
-  rankingAvailable: boolean;
-}
-
 export interface Genre {
   slug: string;
   label: string;
@@ -99,6 +87,7 @@ export interface User {
   id: string;
   email: string;
   displayName: string;
+  avatar?: string;
   createdAt: string; // ISO date
 }
 
@@ -115,6 +104,8 @@ export interface ListeningEvent {
 export interface RecentlyPlayedTrack extends Track {
   playedAt: string; // ISO date
 }
+
+export type MostPlayedTrack = RecentlyPlayedTrack & { playCount: number };
 
 /** A Track as it appears in "Favorite songs". */
 export interface FavoriteTrack extends Track {

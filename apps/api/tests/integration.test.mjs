@@ -156,22 +156,24 @@ test('persists favorites, followed artists, listening history, and playlist trac
   const history = await request('GET', '/me/recently-played', 200, { cookie });
   assert.deepEqual(history.data.map(({ id }) => id), [track.trackId]);
 
-  const playlist = await request('POST', '/me/playlists', 201, { cookie, body: { name: 'Road Trip' } });
+  const playlist = await request('POST', '/me/playlists', 201, { cookie, body: { name: 'Road Trip', track } });
   const playlistRoute = `/me/playlists/${playlist.data.id}`;
   await request('POST', `${playlistRoute}/tracks`, 201, { cookie, body: track });
   const detail = await request('GET', playlistRoute, 200, { cookie });
   assert.equal(detail.data.playlist.name, 'Road Trip');
   assert.deepEqual(detail.data.tracks.map(({ id }) => id), [track.trackId]);
 
+  await request('DELETE', `${playlistRoute}/tracks/${track.trackId}`, 409, { cookie });
+  await request('POST', `${playlistRoute}/tracks`, 201, { cookie, body: { ...track, trackId: '102' } });
   await request('DELETE', `${playlistRoute}/tracks/${track.trackId}`, 200, { cookie });
   const updated = await request('GET', playlistRoute, 200, { cookie });
-  assert.equal(updated.data.playlist.trackCount, 0);
+  assert.equal(updated.data.playlist.trackCount, 1);
 });
 
 test('paginates playlist summaries with one grouped query and exact counts', async (t) => {
   const cookie = await signIn('playlist-pages@example.test');
   const other = await signIn('other-playlist@example.test');
-  const create = async (name, owner) => (await request('POST', '/me/playlists', 201, { cookie: owner, body: { name } })).data;
+  const create = async (name, owner) => (await request('POST', '/me/playlists', 201, { cookie: owner, body: { name, track } })).data;
   const [one, two, three] = [await create('One', cookie), await create('Two', cookie), await create('Three', cookie)];
   await create('Other account', other);
   await client.query("UPDATE playlists SET created_at = CASE name WHEN 'One' THEN '2026-04-01T01:02:03.123001Z'::timestamptz ELSE '2026-04-01T01:02:03.123009Z'::timestamptz END WHERE id = ANY($1::uuid[])", [[one.id, two.id, three.id]]);
@@ -185,7 +187,7 @@ test('paginates playlist summaries with one grouped query and exact counts', asy
   const all = await request('GET', '/me/playlists', 200, { cookie });
   assert.equal(queries.mock.callCount(), 2); // session lookup plus one playlist query
   assert.match(queries.mock.calls[1].arguments[0], /count\(.*group by/i);
-  assert.deepEqual(new Map(all.data.map(({ id, trackCount }) => [id, trackCount])), new Map([[one.id, 1], [two.id, 0], [three.id, 2]]));
+  assert.deepEqual(new Map(all.data.map(({ id, trackCount }) => [id, trackCount])), new Map([[one.id, 1], [two.id, 1], [three.id, 2]]));
 
   const first = await request('GET', '/me/playlists?limit=1', 200, { cookie });
   const second = await request('GET', `/me/playlists?limit=1&cursor=${encodeURIComponent(first.data.nextCursor)}`, 200, { cookie });
@@ -228,12 +230,12 @@ test('interleaves genre keywords and keeps each track once across pages', async 
   ]);
   const firstIds = first.data.tracks.map(({ id }) => id);
   const nextIds = next.data.tracks.map(({ id }) => id);
-  assert.deepEqual(firstIds, [101, 1, 2, 3, 4, 102, 5, 6, 103, 7].map(String));
-  assert.equal(first.data.tracks[0].playCount, 1);
+  assert.deepEqual(firstIds, [1, 2, 101, 3, 4, 102, 5, 6, 103, 7].map(String));
+  assert.ok(!first.data.tracks.some((song) => Object.hasOwn(song, 'playCount')));
   assert.deepEqual(nextIds, [8, 104, 9, 10, 105, 11, 12, 106, 13, 14].map(String));
   assert.equal(new Set([...firstIds, ...nextIds]).size, 20);
   assert.equal(first.data.tracks[0].previewUrl, previewUrl);
-  assert.match(first.headers.get('Vercel-CDN-Cache-Control'), /s-maxage=60/);
+  assert.match(first.headers.get('Vercel-CDN-Cache-Control'), /s-maxage=[1-9]\d*/);
   assert.equal(first.headers.get('Vercel-Cache-Tag'), 'catalog-genres,genre-rock');
   assert.equal(first.data.hasMore, true);
   assert.equal(next.data.hasMore, false);
@@ -520,7 +522,7 @@ test('uses Apple Music artist ranking for popular sort and keeps favorites count
     trackName: index ? 'A New Song' : 'Z Old Song', artistId: 90, artistName: 'Artist',
     releaseDate: index ? '2025-01-01T00:00:00Z' : '2015-01-01T00:00:00Z',
   }));
-  const topIds = ['902', '901', ...Array.from({ length: 10 }, (_, index) => String(910 + index))];
+  const topIds = ['902', '901', ...Array.from({ length: 24 }, (_, index) => String(910 + index))];
   const requested = [];
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(input);
@@ -548,14 +550,17 @@ test('uses Apple Music artist ranking for popular sort and keeps favorites count
   const profile = await request('GET', '/catalog/artists/90?country=vn', 200);
   const popular = await request('GET', '/catalog/artists/90/tracks?country=vn', 200);
   const more = await request('GET', '/catalog/artists/90/tracks?country=vn&offset=10', 200);
+  const third = await request('GET', '/catalog/artists/90/tracks?country=vn&offset=20', 200);
   const recent = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=recent', 200);
   const oldest = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=oldest', 200);
   const title = await request('GET', '/catalog/artists/90/tracks?country=vn&sort=title', 200);
   assert.deepEqual(profile.data.topTracks.map(({ id }) => id), topIds.slice(0, 10));
   assert.deepEqual(popular.data.tracks.map(({ id }) => id), topIds.slice(0, 10));
-  assert.deepEqual(more.data.tracks.map(({ id }) => id), topIds.slice(10));
+  assert.deepEqual(more.data.tracks.map(({ id }) => id), topIds.slice(10, 20));
+  assert.deepEqual(third.data.tracks.map(({ id }) => id), topIds.slice(20));
   assert.equal(popular.data.hasMore, true);
-  assert.equal(more.data.hasMore, false);
+  assert.equal(more.data.hasMore, true);
+  assert.equal(third.data.hasMore, false);
   assert.deepEqual(recent.data.tracks.map(({ id }) => id), ['902', '901']);
   assert.deepEqual(oldest.data.tracks.map(({ id }) => id), ['901', '902']);
   assert.deepEqual(title.data.tracks.map(({ id }) => id), ['902', '901']);
@@ -635,60 +640,45 @@ test('keeps one source freshness deadline on cache hits and refreshes storefront
   assert.deepEqual(calls, ['ca', 'jp', 'ca']);
 });
 
-test('ranks genre tracks for distinct time windows and features genres by listener count', async (t) => {
-  const first = await signIn('genre-first@example.test');
-  const second = await signIn('genre-second@example.test');
-  const titles = [
-    { ...track, trackId: '921', title: 'This Week', genre: 'Country' },
-    { ...track, trackId: '922', title: 'This Month', genre: 'Country' },
-    { ...track, trackId: '923', title: 'All Time', genre: 'Country' },
-  ];
-  const [week, month, all] = titles;
-  await request('POST', '/me/listening-events', 201, { cookie: first, body: week });
-  for (const [song, plays, daysAgo] of [[month, 2, 15], [all, 3, 40]]) {
-    for (let i = 0; i < plays; i++) {
-      await request('POST', '/me/listening-events', 201, { cookie: first, body: song });
-    }
-    await client.query('UPDATE listening_events SET played_at = $1 WHERE track_id = $2', [
-      new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000),
-      song.trackId,
-    ]);
+test('ranks plays privately, deduplicates playback retries, and recommends related unplayed songs', async (t) => {
+  const cookie = await signIn('history-a@example.test');
+  const other = await signIn('history-b@example.test');
+  const frequent = { ...track, trackId: '981', artistId: '98', title: 'Frequent', genre: 'Funk' };
+  const rare = { ...frequent, trackId: '982', title: 'Other track' };
+  const event = { ...frequent, eventId: 'fd0dbf23-336d-42f8-83ef-7c901cc02301' };
+  for (const body of [event, event, frequent, rare]) {
+    await request('POST', '/me/listening-events', 201, { cookie, body });
   }
-  for (const [cookie, genre] of [[first, 'Hip-Hop/Rap'], [second, 'Hip-Hop / Rap']]) {
-    await request('POST', '/me/listening-events', 201, { cookie, body: { ...track, trackId: '924', genre } });
-  }
+  await request('POST', '/me/listening-events', 201, { cookie: other, body: rare });
+  await request('POST', '/me/playlists', 400, { cookie, body: { name: 'Empty playlist' } });
+  const profile = await request('PATCH', '/me', 200, { cookie, body: { avatar: 'ocean' } });
+  assert.equal(profile.data.avatar, 'ocean');
+  await request('PATCH', '/me', 400, { cookie, body: { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' } });
 
-  const metadata = ({ trackId, title, genre }) => ({
-    wrapperType: 'track', kind: 'song', trackId: Number(trackId), trackName: title,
-    artistId: 7, artistName: 'Test Artist', primaryGenreName: genre,
-  });
-  t.mock.method(globalThis, 'fetch', async (input) => {
-    const url = new URL(input);
-    if (url.pathname === '/lookup') {
-      assert.equal(url.searchParams.get('id'), '923');
-      return Response.json({ results: [metadata(all)] });
-    }
-    if (url.searchParams.get('entity') === 'song') {
-      return Response.json({ results: [metadata(week), metadata(month)] });
-    }
-    return Response.json({ results: [] });
-  });
+  const top = await request('GET', '/me/most-played', 200, { cookie });
+  assert.equal(top.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(top.data.tracks.map(({ id, playCount }) => [id, playCount]), [['981', 2], ['982', 1]]);
+  await request('GET', '/me/most-played', 401);
 
-  const weekly = await request('GET', '/catalog/genres/country/tracks?period=week', 200);
-  const monthly = await request('GET', '/catalog/genres/country?period=month', 200);
-  const lifetime = await request('GET', '/catalog/genres/country/tracks?period=all', 200);
-  const summaries = ({ data }) => data.tracks.map(({ id, playCount }) => [id, playCount]);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    results: [981, 982, 983].map((trackId) => ({
+      wrapperType: 'track', kind: 'song', trackId, trackName: `Funk Song ${trackId}`,
+      artistId: 98, artistName: 'Test Artist', primaryGenreName: 'Funk', previewUrl: 'https://example.test/fixture.m4a',
+    })),
+  }));
+  const recommendations = await request('GET', '/me/recommendations', 200, { cookie });
+  assert.deepEqual(recommendations.data.seeds, ['Frequent']);
+  assert.deepEqual(recommendations.data.tracks.map(({ id }) => id), ['983']);
+  await request('GET', '/me/recommendations', 401);
 
-  assert.equal(weekly.data.rankingAvailable, true);
-  assert.deepEqual(summaries(weekly), [['921', 1], ['922', 0]]);
-  assert.deepEqual(summaries(monthly), [['922', 2], ['921', 1]]);
-  assert.deepEqual(summaries(lifetime), [['923', 3], ['922', 2], ['921', 1]]);
-  await request('GET', '/catalog/genres/country/tracks?period=today', 400);
+  await request('DELETE', '/me/recently-played/982', 200, { cookie });
+  const remaining = await request('GET', '/me/most-played', 200, { cookie });
+  assert.deepEqual(remaining.data.tracks.map(({ id }) => id), ['981']);
+  const otherHistory = await request('GET', '/me/recently-played', 200, { cookie: other });
+  assert.deepEqual(otherHistory.data.map(({ id }) => id), ['982']);
 
   const featured = await request('GET', '/catalog/genres/featured', 200);
-  assert.equal(featured.data[0].slug, 'hip-hop');
-  assert.ok(featured.data.some(({ slug }) => slug === 'country'));
-  assert.equal(new Set(featured.data.map(({ slug }) => slug)).size, 6);
+  assert.deepEqual(featured.data.map(({ slug }) => slug), ['pop', 'hip-hop', 'rnb', 'electronic', 'rock', 'indie']);
 });
 
 test('paginates regional song and album charts in provider order and ranks artists from all chart songs', async (t) => {

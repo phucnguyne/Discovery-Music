@@ -1,6 +1,6 @@
 // apps/api/src/routes/me.ts
 import { Hono } from 'hono';
-import { eq, desc, and, inArray, count, lt, or, sql } from 'drizzle-orm';
+import { eq, desc, and, inArray, count, lt, or, sql, isNotNull, getTableColumns } from 'drizzle-orm';
 import {
   recordListenSchema,
   updateAccountSchema,
@@ -12,6 +12,8 @@ import type {
   ApiResult,
   ListeningEvent,
   RecentlyPlayedTrack,
+  MostPlayedTrack,
+  Track,
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,
@@ -21,6 +23,7 @@ import type {
 import { db } from '../db/client.js';
 import { listeningEvents, favorites, followedArtists, playlists, playlistTracks, refreshTokens, users } from '../db/schema.js';
 import { clearSession, getSessionUserId } from '../lib/session.js';
+import { relatedCatalogTracks } from '../lib/catalog-ranking.js';
 import { hashPassword, verifyPassword, toPublicUser } from '../lib/auth.js';
 
 export const me = new Hono();
@@ -65,6 +68,8 @@ me.patch('/', async (c) => {
     updates.displayName = parsed.data.displayName;
   }
 
+  if (parsed.data.avatar !== undefined) updates.avatar = parsed.data.avatar;
+
   const updated = await db.transaction(async (tx) => {
     const [account] = await tx.update(users).set(updates).where(and(
       eq(users.id, userId),
@@ -97,6 +102,7 @@ me.post('/listening-events', async (c) => {
   }
 
   await db.insert(listeningEvents).values({
+    id: parsed.data.eventId,
     userId,
     artistId: parsed.data.artistId,
     genre: parsed.data.genre,
@@ -107,13 +113,11 @@ me.post('/listening-events', async (c) => {
     coverUrl: parsed.data.coverUrl,
     previewUrl: parsed.data.previewUrl,
     durationMs: parsed.data.durationMs,
-  });
+  }).onConflictDoNothing({ target: listeningEvents.id });
   return c.json(ok(null), 201);
 });
 
-// GET /me/listening-events?limit=50 — most-recent-first history, exactly
-// the shape packages/domain's pickRecommendationSeed/rankGenrePreference
-// expect. apps/web's index.astro is the only current caller.
+// Lightweight listening history for clients that only need artist and genre.
 me.get('/listening-events', async (c) => {
   const userId = await getSessionUserId(c);
   if (!userId) return c.json(err('not signed in'), 401);
@@ -147,30 +151,94 @@ me.get('/recently-played', async (c) => {
   const limit = Number.isFinite(requested) ? Math.min(Math.max(Math.trunc(requested), 1), 100) : 30;
 
   const rows = await db.query.listeningEvents.findMany({
-    where: eq(listeningEvents.userId, userId),
-    orderBy: [desc(listeningEvents.playedAt)],
-    limit: limit * 3, // over-fetch since some rows get filtered out below, then trim
+    where: and(eq(listeningEvents.userId, userId), availableTrackSnapshot),
+    orderBy: [desc(listeningEvents.playedAt), desc(listeningEvents.id)],
+    limit,
   });
+  return c.json(ok(rows.map(toRecentlyPlayed).filter((track) => track !== null)));
+});
 
-  const tracks: RecentlyPlayedTrack[] = rows
-    .filter((row): row is typeof row & { trackId: string; title: string; artistName: string } =>
-      Boolean(row.trackId && row.title && row.artistName),
-    )
-    .slice(0, limit)
-    .map((row) => ({
-      id: row.trackId,
-      title: row.title,
-      artistId: row.artistId,
-      artistName: row.artistName,
-      albumTitle: row.albumTitle ?? undefined,
-      coverUrl: row.coverUrl ?? '',
-      previewUrl: row.previewUrl ?? undefined,
-      durationMs: row.durationMs ?? undefined,
-      genre: row.genre ?? undefined,
-      playedAt: row.playedAt.toISOString(),
-    }));
+const availableTrackSnapshot = and(isNotNull(listeningEvents.trackId), isNotNull(listeningEvents.title), isNotNull(listeningEvents.artistName));
 
-  return c.json(ok(tracks));
+function toRecentlyPlayed(row: typeof listeningEvents.$inferSelect): RecentlyPlayedTrack | null {
+  if (!row.trackId || !row.title || !row.artistName) return null;
+  return {
+    id: row.trackId, title: row.title, artistId: row.artistId, artistName: row.artistName,
+    albumTitle: row.albumTitle ?? undefined, coverUrl: row.coverUrl ?? '',
+    previewUrl: row.previewUrl ?? undefined, durationMs: row.durationMs ?? undefined,
+    genre: row.genre ?? undefined, playedAt: row.playedAt.toISOString(),
+  };
+}
+
+me.delete('/recently-played/:id', async (c) => {
+  const userId = await getSessionUserId(c);
+  if (!userId) return c.json(err('not signed in'), 401);
+  const id = c.req.param('id');
+  if (!id || id.length > 64) return c.json(err('invalid track id'), 400);
+  await db.delete(listeningEvents).where(and(eq(listeningEvents.userId, userId), eq(listeningEvents.trackId, id)));
+  return c.json(ok(null));
+});
+
+me.get('/most-played', async (c) => {
+  const userId = await getSessionUserId(c);
+  if (!userId) return c.json(err('not signed in'), 401);
+  const offset = Number(c.req.query('offset') ?? 0);
+  if (!Number.isSafeInteger(offset) || offset < 0) return c.json(err('invalid offset'), 400);
+  const limit = Number(c.req.query('limit') ?? 20);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 20) return c.json(err('invalid limit'), 400);
+  const ranked = rankedListening(userId);
+  const rows = await db.select().from(ranked).where(eq(ranked.rowNumber, 1))
+    .orderBy(desc(ranked.playCount), desc(ranked.playedAt), ranked.trackId).limit(limit + 1).offset(offset);
+  const tracks: MostPlayedTrack[] = rows.slice(0, limit).flatMap((row) => {
+    const track = toRecentlyPlayed(row);
+    return track ? [{ ...track, playCount: row.playCount }] : [];
+  });
+  return c.json(ok({ tracks, hasMore: rows.length > limit }));
+});
+
+function rankedListening(userId: string) {
+  return db.select({
+    ...getTableColumns(listeningEvents),
+    playCount: sql<number>`count(*) over (partition by ${listeningEvents.trackId})`.mapWith(Number).as('play_count'),
+    rowNumber: sql<number>`row_number() over (partition by ${listeningEvents.trackId}
+      order by ${listeningEvents.playedAt} desc, ${listeningEvents.id} desc)`.as('row_number'),
+  }).from(listeningEvents).where(and(eq(listeningEvents.userId, userId), availableTrackSnapshot)).as('ranked');
+}
+
+me.get('/recommendations', async (c) => {
+  const userId = await getSessionUserId(c);
+  if (!userId) return c.json(err('not signed in'), 401);
+  const ranked = rankedListening(userId);
+  const history = await db.select().from(ranked).where(eq(ranked.rowNumber, 1))
+    .orderBy(desc(ranked.playCount), desc(ranked.playedAt), ranked.trackId).limit(8);
+  const artists = new Set<string>();
+  const seeds = history.flatMap((row) => {
+    const track = toRecentlyPlayed(row);
+    if (!track) return [];
+    const group = track.artistId || track.artistName;
+    if (artists.has(group)) return [];
+    artists.add(group);
+    return [track];
+  }).slice(0, 2);
+
+  const results = await Promise.allSettled(seeds.map((track) => relatedCatalogTracks(track)));
+  const related = results.map((result) => result.status === 'fulfilled' ? result.value : null);
+  if (related.length && related.every((result) => !result)) return c.json(err('recommendations are temporarily unavailable'), 503);
+  const groups = related.map((result) => result?.tracks ?? []);
+  const candidates = new Map<string, Track>();
+  for (let index = 0; index < 30; index++) {
+    for (const group of groups) {
+      const track = group[index];
+      if (track && !candidates.has(track.id)) candidates.set(track.id, track);
+    }
+  }
+  if (!candidates.size) return c.json(ok({ tracks: [], seeds: seeds.map(({ title }) => title) }));
+
+  const played = await db.selectDistinct({ id: listeningEvents.trackId }).from(listeningEvents)
+    .where(and(eq(listeningEvents.userId, userId), inArray(listeningEvents.trackId, [...candidates.keys()])));
+  for (const { id } of played) if (id) candidates.delete(id);
+  const tracks = [...candidates.values()].slice(0, 12);
+  return c.json(ok({ tracks, seeds: seeds.map(({ title }) => title) }));
 });
 
 // POST /me/favorites — idempotent: favoriting an already-favorited track
@@ -315,7 +383,7 @@ me.get('/following', async (c) => {
   return c.json(ok(artists));
 });
 
-// POST /me/playlists — create a new (empty) playlist.
+// Create the playlist and its first track in a single transaction.
 me.post('/playlists', async (c) => {
   const userId = await getSessionUserId(c);
   if (!userId) return c.json(err('not signed in'), 401);
@@ -326,14 +394,18 @@ me.post('/playlists', async (c) => {
     return c.json(err(parsed.error.issues[0]?.message ?? 'invalid input'), 400);
   }
 
-  const [created] = await db.insert(playlists).values({ userId, name: parsed.data.name }).returning();
-  if (!created) return c.json(err('could not create playlist'), 500);
+  const created = await db.transaction(async (tx) => {
+    const [playlist] = await tx.insert(playlists).values({ userId, name: parsed.data.name }).returning();
+    if (!playlist) throw new Error('Playlist insert did not return a row');
+    await tx.insert(playlistTracks).values({ playlistId: playlist.id, ...parsed.data.track });
+    return playlist;
+  });
 
   const summary: PlaylistSummary = {
     id: created.id,
     name: created.name,
     createdAt: created.createdAt.toISOString(),
-    trackCount: 0,
+    trackCount: 1,
   };
   return c.json(ok(summary), 201);
 });
@@ -467,12 +539,18 @@ me.delete('/playlists/:id/tracks/:trackId', async (c) => {
   if (!userId) return c.json(err('not signed in'), 401);
 
   const id = c.req.param('id');
-  const owned = await db.query.playlists.findFirst({ where: and(eq(playlists.id, id), eq(playlists.userId, userId)) });
-  if (!owned) return c.json(err('playlist not found'), 404);
-
   const trackId = c.req.param('trackId');
-  await db
-    .delete(playlistTracks)
-    .where(and(eq(playlistTracks.playlistId, id), eq(playlistTracks.trackId, trackId)));
+  const status = await db.transaction(async (tx) => {
+    const [owned] = await tx.select({ id: playlists.id }).from(playlists)
+      .where(and(eq(playlists.id, id), eq(playlists.userId, userId))).for('update');
+    if (!owned) return 404;
+    const tracks = await tx.select({ id: playlistTracks.trackId }).from(playlistTracks)
+      .where(eq(playlistTracks.playlistId, id)).limit(2);
+    if (tracks.length === 1 && tracks[0]?.id === trackId) return 409;
+    await tx.delete(playlistTracks).where(and(eq(playlistTracks.playlistId, id), eq(playlistTracks.trackId, trackId)));
+    return 200;
+  });
+  if (status === 404) return c.json(err('playlist not found'), 404);
+  if (status === 409) return c.json(err('keep at least one song in your playlist'), 409);
   return c.json(ok(null));
 });

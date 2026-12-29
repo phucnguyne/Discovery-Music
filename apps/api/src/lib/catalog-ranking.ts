@@ -5,9 +5,10 @@ import { db } from '../db/client.js';
 import { favorites } from '../db/schema.js';
 import { cached, cachedCatalogSnapshot, cachedSource } from './cache.js';
 import { timeDependency } from './request-timing.js';
-import { lookupArtist, lookupArtistAlbums, lookupArtistSongs, lookupTracks } from './itunes-provider.js';
+import { lookupArtist, lookupArtistAlbums, lookupArtistSongs, lookupTracks, searchTracks } from './itunes-provider.js';
 import { fetchAppleArtistTopSongs } from './apple-artist-charts.js';
 import { enrichSongs } from './music-charts.js';
+import { genreSlugForName } from './genres.js';
 
 export const RANKING_TTL_MS = 60_000;
 
@@ -39,7 +40,7 @@ export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, o
     return { tracks: await enrichSongs(tracks.slice(offset, end), country), hasMore: end < tracks.length };
   }
 
-  const tracks = await cachedSource(`artist-songs:${country}:${artistId}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(artistId, country));
+  const tracks = await catalogArtistSongs(artistId, country);
   if (!tracks) return null;
   const sorted = [...tracks].sort((a, b) => {
     const newestFirst = releaseTime(b) - releaseTime(a);
@@ -48,6 +49,34 @@ export async function artistTrackPage(artistId: string, sort: ArtistTrackSort, o
     return newestFirst;
   });
   return { tracks: sorted.slice(offset, end), hasMore: end < sorted.length };
+}
+
+function catalogArtistSongs(id: string, country: string) {
+  return cachedCatalogSnapshot(`artist-songs:${country}:${id}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(id, country));
+}
+
+export async function relatedCatalogTracks(seed: Track, country = 'us') {
+  const genre = seed.genre;
+  const [artist, similarGenre] = await Promise.all([
+    seed.artistId ? catalogArtistSongs(seed.artistId, country) : [],
+    genre ? cachedCatalogSnapshot(`radio-genre:${country}:${genre}`, CACHE_TTL_MS.charts,
+      () => searchTracks(genre, 30, country)) : [],
+  ]);
+  if (!artist && !similarGenre) return null;
+
+  const genreKey = genre ? genreSlugForName(genre) : null;
+  const genreMatches = (track: Track) => genreKey !== null && track.genre && genreSlugForName(track.genre) === genreKey;
+  const byArtist = (artist ?? []).filter((track) => track.artistId === seed.artistId);
+  const sameAlbum = byArtist.filter((track) => seed.albumId ? track.albumId === seed.albumId : seed.albumTitle && track.albumTitle === seed.albumTitle);
+  const candidates = [
+    ...sameAlbum.slice(0, 4), ...byArtist.filter(genreMatches).slice(0, 6),
+    ...(similarGenre ?? []).filter(genreMatches), ...byArtist, ...(similarGenre ?? []),
+  ];
+  const unique = new Map<string, Track>();
+  for (const track of candidates) {
+    if (track.id !== seed.id && track.previewUrl && !unique.has(track.id)) unique.set(track.id, track);
+  }
+  return { tracks: [...unique.values()].slice(0, 30), complete: Boolean(artist && similarGenre) };
 }
 
 export function favoriteChart() {

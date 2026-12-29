@@ -46,7 +46,9 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
         </li>
       </ul>
 
-      <p class="nav__label"><a href="/genre">Featured genres</a></p>
+      <a class="nav__genre" href="/genre" aria-current={isActive('/genre') ? 'page' : undefined}>
+        Browse genres <span aria-hidden="true">→</span>
+      </a>
       <FeaturedGenres variant="sidebar" />
 
       <p class="nav__label">My music</p>
@@ -151,7 +153,13 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
     margin: 20px 8px 8px;
   }
 
-  .nav__label a:hover { color: var(--sb-text); }
+  .nav__genre {
+    display: flex; align-items: center; justify-content: space-between;
+    margin: 18px 0 10px; padding: 9px 12px; border: 1px solid var(--sb-line);
+    border-radius: var(--radius-m); font-size: .86rem; font-weight: 600;
+    background: var(--sb-bg-raised); color: var(--sb-text);
+  }
+  .nav__genre:hover, .nav__genre[aria-current] { background: var(--sb-line); }
 
   .shortcut-trigger {
     display: block;

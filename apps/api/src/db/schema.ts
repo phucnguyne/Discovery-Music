@@ -6,13 +6,13 @@
 // production. Same SQL dialect either way, so this file never needs a
 // SQLite-specific twin — only the driver in client.ts changes.
 import { pgTable, uuid, text, integer, timestamp, index, unique } from 'drizzle-orm/pg-core';
-import { sql } from 'drizzle-orm';
 
 export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
   displayName: text('display_name').notNull(),
+  avatar: text('avatar'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -40,7 +40,6 @@ export const refreshTokens = pgTable(
 // migration doesn't fail against rows written before this feature existed
 // (which only ever had artistId/genre) — those old rows just won't have
 // a title/coverUrl to show and get filtered out of "Recently played".
-export const listeningGenreKey = sql<string>`trim(both '-' from regexp_replace(lower(genre), '[^[:alnum:]]+', '-', 'g'))`;
 
 export const listeningEvents = pgTable(
   'listening_events',
@@ -62,8 +61,7 @@ export const listeningEvents = pgTable(
   },
   (table) => [
     index('listening_events_user_id_idx').on(table.userId),
-    index('listening_events_rank_track_idx').on(table.trackId, table.playedAt).where(sql`track_id is not null`),
-    index('listening_events_rank_genre_idx').on(listeningGenreKey, table.playedAt).where(sql`track_id is not null`),
+    index('listening_events_user_track_idx').on(table.userId, table.trackId, table.playedAt),
   ],
 );
 
