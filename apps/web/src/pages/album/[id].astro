@@ -68,7 +68,7 @@ const creditHref = album && withCatalogReturn(artistHref(album.artistName, album
     <SectionHeader title="Tracklist" />
     {
       tracks.length > 0 ? (
-        <div class="track-list">
+        <div class="track-list" data-ordered-playback>
           {tracks.map((t, i) => (
             <TrackRow
               index={i + 1}

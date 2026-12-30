@@ -660,7 +660,7 @@ test('keeps one source freshness deadline on cache hits and refreshes storefront
   assert.deepEqual(calls, ['ca', 'jp', 'ca']);
 });
 
-test('refills the queue from playable search, artist and genre matches beyond the radio limit', async (t) => {
+test('refills the queue with diverse genre matches and reuses storefront metadata', async (t) => {
   const song = (trackId, overrides = {}) => ({
     wrapperType: 'track', kind: 'song', trackId, trackName: `Fixture ${trackId}`,
     artistId: 971, artistName: 'Test Artist', primaryGenreName: 'Rock',
@@ -671,14 +671,14 @@ test('refills the queue from playable search, artist and genre matches beyond th
   const requested = [];
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = new URL(input);
+    if (url.hostname === 'api.reccobeats.com') return new Response(null, { status: 503 });
     requested.push(url);
     if (url.pathname === '/lookup') {
       return Response.json({ results: url.searchParams.get('entity') === 'song' ? artistSongs : [artistSongs[0]] });
     }
-    const term = url.searchParams.get('term');
-    if (term === 'favorite riff') return Response.json({ results: [artistSongs[0], song(9751, { artistId: 972 })] });
     const limit = Number(url.searchParams.get('limit'));
-    const genreSongs = [...artistSongs.slice(0, 30), song(9750, { artistId: 972 }), song(9760, { artistId: 973, primaryGenreName: 'Jazz' })];
+    const genreSongs = [...artistSongs.slice(0, 30), song(9750, { artistId: 972, artistName: 'First artist' }),
+      song(9760, { artistId: 974, artistName: 'Jazz artist', primaryGenreName: 'Jazz' })];
     return Response.json({ results: genreSongs.slice(0, limit) });
   });
 
@@ -688,15 +688,70 @@ test('refills the queue from playable search, artist and genre matches beyond th
   assert.ok(radio.headers.has('Vercel-CDN-Cache-Control'));
 
   const excludedIds = artistSongs.slice(0, 31).map(({ trackId }) => String(trackId));
-  const first = await request('POST', endpoint, 200, { body: { excludedIds, query: 'Favorite Riff' } });
+  const first = await request('POST', endpoint, 200, { body: { excludedIds, recentArtistIds: ['972'] } });
   assert.equal(first.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(first.data.tracks.map(({ id }) => id), ['9751', '9732', '9733', '9734', '9735', '9750']);
-  const second = await request('POST', endpoint, 200, { body: { excludedIds: [...excludedIds, '9751', '9732'] } });
-  assert.deepEqual(second.data.tracks.map(({ id }) => id), ['9733', '9734', '9735', '9750']);
+  assert.deepEqual(first.data.tracks.map(({ id }) => id), ['9750']);
+  const second = await request('POST', endpoint, 200, { body: { excludedIds } });
+  assert.deepEqual(second.data.tracks.map(({ id }) => id), ['9750']);
   assert.equal(requested.filter((url) => url.pathname === '/lookup' && url.searchParams.get('entity') === 'song').length, 1);
-  assert.equal(requested.filter((url) => url.searchParams.get('term') === 'favorite riff').length, 1);
+  assert.equal(requested.filter((url) => url.searchParams.get('limit') === '80').length, 2);
   assert.ok(requested.every((url) => url.searchParams.get('country') === 'gb'));
   await request('POST', endpoint, 400, { body: { excludedIds: ['invalid'] } });
+});
+
+test('ranks measured acoustic similarity before title labels and resolves the exact storefront recording', async (t) => {
+  const song = (trackId, trackName, artistId = 951, primaryGenreName = 'Pop') => ({
+    wrapperType: 'track', kind: 'song', trackId, trackName, artistId, artistName: `Artist ${artistId}`,
+    primaryGenreName, trackTimeMillis: 200_000, previewUrl: 'https://example.test/fixture.wav',
+  });
+  const seed = song(9900, 'Fixture (Acoustic)');
+  const unplugged = song(9901, 'Second (Unplugged)');
+  const close = song(9902, 'Third (Club Mix)', 952, 'R&B/Soul');
+  const wrongVersion = { ...close, trackId: 9904, trackTimeMillis: 252_000 };
+  const fallback = song(9903, 'Fourth', 953);
+  const recording = (track) => ({
+    id: `95d43306-e26e-4dee-8a6a-a8bc0ff0${track.trackId}`,
+    trackTitle: track.trackName, artists: [{ name: track.artistName }], durationMs: track.trackTimeMillis,
+  });
+  const audio = { tempo: 114, energy: 0.58, valence: 0.42, acousticness: 0.2, danceability: 0.6, instrumentalness: 0 };
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    requested.push(url);
+    if (url.hostname === 'api.reccobeats.com') {
+      if (url.pathname === '/v1/track/search') {
+        assert.equal(url.searchParams.get('searchText'), seed.trackName);
+        return Response.json({ content: [recording({ ...seed, artistName: 'A cover artist', trackId: 9920 }), recording(seed)] });
+      }
+      if (url.pathname === '/v1/track/recommendation') {
+        assert.equal(url.searchParams.get('seeds'), recording(seed).id);
+        return Response.json({ content: [recording(unplugged), recording(close)] });
+      }
+      assert.equal(url.pathname, '/v1/audio-features');
+      assert.deepEqual(new Set(url.searchParams.getAll('ids')), new Set([seed, unplugged, close].map((track) => recording(track).id)));
+      return Response.json({ content: [
+        { id: recording(unplugged).id, ...audio, tempo: 58, energy: 0.14, acousticness: 0.93 },
+        { id: recording(seed).id, ...audio },
+        { id: recording(close).id, ...audio, tempo: 112 },
+      ] });
+    }
+    assert.equal(url.searchParams.get('country'), 'vn');
+    if (url.pathname === '/lookup') return Response.json({ results: [seed] });
+    const results = url.searchParams.get('term') === `${close.trackName} ${close.artistName}`
+      ? [wrongVersion, close] : [unplugged, fallback];
+    return Response.json({ results });
+  });
+
+  const { data } = await request('POST', '/catalog/tracks/9900/related?country=vn', 200, {
+    body: { excludedIds: ['9900'], recentArtistIds: ['951'] },
+  });
+  assert.deepEqual(data.tracks.map(({ id }) => id), ['9902']);
+  const next = await request('POST', '/catalog/tracks/9900/related?country=vn', 200, {
+    body: { excludedIds: ['9900', '9902'], recentArtistIds: ['951'] },
+  });
+  assert.deepEqual(next.data.tracks.map(({ id }) => id), ['9903']);
+  assert.equal(requested.filter((url) => url.hostname === 'api.reccobeats.com').length, 3);
+  assert.equal(requested.filter((url) => url.searchParams.get('term') === `${close.trackName} ${close.artistName}`).length, 1);
 });
 
 test('ranks plays privately, deduplicates playback retries, and recommends related unplayed songs', async (t) => {

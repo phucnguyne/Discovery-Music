@@ -6,7 +6,6 @@ interface Queue {
   tracks: PlayTrackDetail[];
   index: number;
   searching: boolean;
-  searchQuery?: string;
 }
 const emptyQueue: Queue = { tracks: [], index: 0, searching: false };
 let queue = emptyQueue;
@@ -25,13 +24,13 @@ function update(changes: Partial<Queue>) {
   listeners.forEach((listener) => listener());
 }
 export function replaceQueue(detail: PlayTrackDetail) {
-  const { queue: source, queueIndex, searchQuery, ...track } = detail;
+  const { queue: source, queueIndex, ...track } = detail;
   const tracks = (source ?? []).filter(({ previewUrl }) => previewUrl);
   const original = queueIndex === undefined ? undefined : source?.[queueIndex];
   const position = original?.id === track.id ? tracks.indexOf(original) : tracks.findIndex(({ id }) => id === track.id);
   revision++;
   removed.clear();
-  update({ tracks: position < 0 ? [track, ...tracks] : tracks, index: Math.max(position, 0), searching: false, searchQuery });
+  update({ tracks: position < 0 ? [track, ...tracks] : tracks, index: Math.max(position, 0), searching: false });
 }
 export function selectQueuedTrack(index: number) {
   const track = queue.tracks[index];
@@ -52,8 +51,9 @@ export function startQueueSearch() {
   const played = queue.tracks.slice(0, queue.index).reverse().map(({ id }) => id);
   const excludedIds = [...new Set([...upcoming, ...[...removed].reverse(), ...played])]
     .filter((id) => /^\d{1,20}$/.test(id)).slice(0, MAX_QUEUE_EXCLUSIONS);
+  const recentArtistIds = queue.tracks.slice(-5).flatMap(({ artistId }) => artistId && /^\d{1,20}$/.test(artistId) ? [artistId] : []);
   update({ searching: true });
-  return { revision, excludedIds, query: queue.searchQuery };
+  return { revision, excludedIds, recentArtistIds };
 }
 export function finishQueueSearch(requestRevision: number, tracks: PlayTrackDetail[]) {
   if (requestRevision !== revision) return;

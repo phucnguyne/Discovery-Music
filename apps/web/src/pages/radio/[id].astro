@@ -32,7 +32,7 @@ const tracks = radio ? [radio.seed, ...radio.tracks] : [];
 <Layout title={title} noindex={!radio}>
   <TopBar title={title} eyebrow="Song radio" backHref={back.href} backLabel={back.label} />
   {radio ? <section class="section" aria-label="Songs in this radio">
-    <div class="track-list">
+    <div class="track-list" data-ordered-playback>
       {tracks.map((track, index) => (
         <TrackRow index={index + 1} title={track.title} artist={track.artistName} artistId={track.artistId}
           album={track.albumTitle} albumId={track.albumId} artwork={track.coverUrl} trackId={track.id}

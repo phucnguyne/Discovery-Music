@@ -143,9 +143,9 @@ export default function MusicPlayer() {
     attempted.current.add(attempt);
     const controller = new AbortController();
     relatedRequest.current = controller;
-    const { revision, excludedIds, query } = startQueueSearch();
+    const { revision, excludedIds, recentArtistIds } = startQueueSearch();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-    void api.queueRecommendations(current.id, current.country, { excludedIds, query }, signal).then(({ tracks }) => {
+    void api.queueRecommendations(current.id, current.country, { excludedIds, recentArtistIds }, signal).then(({ tracks }) => {
       finishQueueSearch(revision, tracks.map((track) => playableTrack(track, current.country)));
     }).catch(() => finishQueueSearch(revision, []));
   }, [current, autoplayNext, repeatMode, queue.length, queueIndex, searching, awaitingNext, hasNext]);
