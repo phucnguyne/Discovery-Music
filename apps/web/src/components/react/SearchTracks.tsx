@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ArtistTrackSort, GenrePeriod, GenreTrack, Track } from '@music/types';
+import type { ArtistTrackSort, Track } from '@music/types';
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
 import { withStorefront } from '../../lib/storefront';
 
 type Props = {
-  initialTracks: (Track & Partial<Pick<GenreTrack, 'playCount'>>)[];
+  initialTracks: Track[];
   hasMore: boolean;
   heading?: string;
   eyebrow?: string;
   seeAllHref?: string;
   artistSort?: ArtistTrackSort;
   artistCountry?: string;
-  genrePeriod?: GenrePeriod;
-  genreCatalogOnly?: boolean;
-  hideLoadMore?: boolean;
   syncFavoritesOnRender?: boolean;
+  moreArtistHref?: string;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
   | { genreSlug: string; query?: never; artistId?: never }
+  | { query?: never; genreSlug?: never; artistId?: never; hasMore: false }
 );
 
 export default function SearchTracks({
@@ -29,10 +28,8 @@ export default function SearchTracks({
   artistSort,
   artistCountry,
   genreSlug,
-  genrePeriod,
-  genreCatalogOnly,
-  hideLoadMore,
   syncFavoritesOnRender,
+  moreArtistHref,
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
@@ -59,13 +56,10 @@ export default function SearchTracks({
     setError(null);
     try {
       const page = genreSlug
-        ? genreCatalogOnly
-          ? await api.genreCatalog(genreSlug, offset)
-          : await api.genreTracks(genreSlug, offset, genrePeriod)
+        ? await api.genreCatalog(genreSlug, offset)
         : artistId
           ? await api.artistTracks(artistId, offset, artistSort, artistCountry)
           : await api.searchTracks(query ?? '', offset);
-      if ('rankingAvailable' in page && !page.rankingAvailable) throw new Error('Listening rankings unavailable');
       setTracks((current) => {
         const ids = new Set(current.map(({ id }) => id));
         return [...current, ...page.tracks.filter(({ id }) => !ids.has(id))];
@@ -106,9 +100,7 @@ export default function SearchTracks({
             </div>
             <div className="track-row__stat">
               <span className="track-row__duration">{formatDuration(track.durationMs)}</span>
-              {Boolean(track.playCount) && (
-                <span className="track-row__plays">{track.playCount?.toLocaleString('en')} {track.playCount === 1 ? 'play' : 'plays'}</span>
-              )}
+
             </div>
 
             <button
@@ -174,6 +166,8 @@ export default function SearchTracks({
                 data-title={track.title}
                 data-artist={track.artistName}
                 data-album={track.albumTitle ?? ''}
+                data-album-id={track.albumId ?? ''}
+                data-country={artistCountry ?? ''}
                 data-artwork={track.coverUrl}
                 data-preview={track.previewUrl}
                 data-duration={track.durationMs ?? ''}
@@ -195,11 +189,12 @@ export default function SearchTracks({
       <p className="visually-hidden" role="status" aria-live="polite">
         {loading ? 'Loading more songs' : ''}
       </p>
-      {hasMore && !hideLoadMore && (
+      {hasMore && (
         <button className="search-tracks__more" type="button" onClick={loadMore} disabled={loading}>
           {loading ? 'Loading…' : error ? 'Try again' : `Load more ${artistId ? 'tracks' : 'songs'}`}
         </button>
       )}
+      {!hasMore && moreArtistHref && <a className="pill search-tracks__more" href={moreArtistHref}>Browse more tracks by release date →</a>}
 
       <style>{`
         .track-list { display: flex; flex-direction: column; gap: 2px; }
@@ -214,7 +209,6 @@ export default function SearchTracks({
         .track-row__index, .track-row__duration { color: var(--ash-dim); font-family: var(--font-mono); font-size: 0.78rem; }
         .track-row__index { text-align: right; }
         .track-row__stat { display: grid; gap: 3px; justify-items: end; }
-        .track-row__plays { font: 0.75rem var(--font-mono); color: var(--amber); white-space: nowrap; }
         .track-row__art { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; }
         .track-row__meta { min-width: 0; }
         .track-row__title, .track-row__artist {
@@ -250,7 +244,6 @@ export default function SearchTracks({
           .track-row { grid-template-columns: 36px minmax(0, 1fr) 30px 30px 34px; gap: 8px; padding: 8px 10px; }
           .track-row__index, .track-row__duration { display: none; }
           .track-row__stat { grid-column: 2; grid-row: 2; justify-items: start; }
-          .track-row__stat:not(:has(.track-row__plays)) { display: none; }
           .track-row__art { width: 36px; height: 36px; }
         }
       `}</style>

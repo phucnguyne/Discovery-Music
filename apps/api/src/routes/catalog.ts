@@ -1,5 +1,6 @@
 // apps/api/src/routes/catalog.ts
 import { Hono, type Context } from 'hono';
+import { GENRES } from '@music/types';
 import type { Album, ApiResult, Artist, Track } from '@music/types';
 import {
   searchQuerySchema,
@@ -15,10 +16,10 @@ import {
   musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS, catalogCacheDirectives, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
-import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, relatedCatalogTracks, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cachedCatalogSnapshot, cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
 import { settleCatalogSections } from '../lib/catalog-sections.js';
-import { FEATURED_GENRES_TTL_MS, GENRE_RANKING_TTL_MS, featuredGenres, genreCatalogPage, genreTrackPage } from '../lib/genre-ranking.js';
+import { genreCatalogPage } from '../lib/genre-catalog.js';
 import { musicChart, recentChartAlbums } from '../lib/music-charts.js';
 import { findGenre, listGenres } from '../lib/genres.js';
 import * as itunes from '../lib/itunes-provider.js';
@@ -217,31 +218,35 @@ catalog.get('/tracks/:id', async (c) => {
   return c.json(ok(track));
 });
 
+catalog.get('/tracks/:id/related', async (c) => {
+  const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!parsed.success || !country.success) return c.json(fail('invalid song or storefront'), 400);
+  const { id } = parsed.data;
+  const tracks = await cachedSource(`track:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id], country.data));
+  if (!tracks) return catalogUnavailable(c);
+  const seed = tracks.find((track) => track.id === id);
+  if (!seed) return c.json(fail('track not found'), 404);
+
+  const related = await relatedCatalogTracks(seed, country.data);
+  if (!related) return catalogUnavailable(c);
+  if (related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({ seed, tracks: related.tracks }));
+});
+
 catalog.get('/genres', async (c) => {
   const { genres, expanded } = await listGenres();
   setCacheHeader(c, expanded ? CACHE_TTL_MS.charts : CACHE_TTL_MS.search, ['catalog-genres']);
   return c.json(ok(genres));
 });
 
-catalog.get('/genres/featured', async (c) => {
-  try {
-    const genres = await featuredGenres();
-    setCacheHeader(c, FEATURED_GENRES_TTL_MS, ['featured-genres'], 300);
-    return c.json(ok(genres));
-  } catch {
-    return catalogUnavailable(c);
-  }
+catalog.get('/genres/featured', (c) => {
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres']);
+  return c.json(ok(GENRES.slice(0, 6)));
 });
 
-function setGenreRankingCache(c: Context, slug: string, rankingAvailable: boolean) {
-  if (rankingAvailable) {
-    setCacheHeader(c, GENRE_RANKING_TTL_MS, ['catalog-genres', `genre-${slug}`], 120);
-  } else {
-    c.header('Cache-Control', 'no-store');
-  }
-}
-
-catalog.get('/genres/:slug/catalog', async (c) => {
+async function genreCatalog(c: Context<{ Variables: { catalogStartedAt: number } }>) {
   const parsed = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
   const query = genreTracksQuerySchema.safeParse({ offset: c.req.query('offset') ?? '0' });
   if (!parsed.success || !query.success) return c.json(fail('invalid genre catalog query'), 400);
@@ -265,53 +270,24 @@ catalog.get('/genres/:slug/catalog', async (c) => {
     albums: albums ?? [],
     albumsAvailable: Boolean(albums),
   }));
-});
+}
+catalog.get('/genres/:slug/catalog', genreCatalog);
+catalog.get('/genres/:slug', genreCatalog);
 
 function genreAlbums(genre: { slug: string; terms: string[] }) {
   return cachedCatalogSnapshot(`genre-albums:${genre.slug}`, CACHE_TTL_MS.charts, () => itunes.searchAlbums(genre.terms[0], 8));
 }
 
 catalog.get('/genres/:slug/tracks', async (c) => {
-  if (!(await withinRateLimit(`search:${clientIp(c)}`, 60, 60 * 1000))) {
-    return c.json(fail('too many searches, slow down a moment'), 429);
-  }
-
-  const parsedGenre = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
-  const parsedQuery = genreTracksQuerySchema.safeParse({
-    offset: c.req.query('offset') ?? '0',
-    period: c.req.query('period'),
-  });
-  if (!parsedGenre.success) return c.json(fail('invalid genre'), 400);
-  if (!parsedQuery.success) {
-    return c.json(fail(parsedQuery.error.issues[0]?.message ?? 'invalid offset'), 400);
-  }
-
-  const genre = await findGenre(parsedGenre.data.slug);
+  const slug = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
+  const pageQuery = genreTracksQuerySchema.safeParse({ offset: c.req.query('offset') ?? '0' });
+  if (!slug.success || !pageQuery.success) return c.json(fail('invalid genre or offset'), 400);
+  const genre = await findGenre(slug.data.slug);
   if (!genre) return c.json(fail('unknown genre'), 404);
-  const { offset, period } = parsedQuery.data;
-  const page = await genreTrackPage(genre, period, offset);
+  const page = await genreCatalogPage(genre, pageQuery.data.offset);
   if (!page) return catalogUnavailable(c);
-  setGenreRankingCache(c, genre.slug, page.rankingAvailable);
+  setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-genres', `genre-${genre.slug}`]);
   return c.json(ok(page));
-});
-
-catalog.get('/genres/:slug', async (c) => {
-  const parsed = genreSlugSchema.safeParse({ slug: c.req.param('slug') });
-  const query = genreTracksQuerySchema.safeParse({ offset: 0, period: c.req.query('period') });
-  if (!parsed.success) return c.json(fail('invalid genre'), 400);
-  if (!query.success) return c.json(fail('invalid ranking period'), 400);
-
-  const genre = await findGenre(parsed.data.slug);
-  if (!genre) return c.json(fail('unknown genre'), 404);
-
-  const [page, albums] = await Promise.all([
-    genreTrackPage(genre, query.data.period, 0),
-    genreAlbums(genre),
-  ]);
-
-  if (!page) return catalogUnavailable(c);
-  setGenreRankingCache(c, genre.slug, page.rankingAvailable);
-  return c.json(ok({ genre: { slug: genre.slug, label: genre.label }, ...page, albums: albums ?? [] }));
 });
 
 // GET /catalog/artists/resolve?name=...

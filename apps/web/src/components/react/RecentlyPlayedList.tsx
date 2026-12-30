@@ -8,6 +8,23 @@ export default function RecentlyPlayedList() {
   const [tracks, setTracks] = useState<RecentlyPlayedTrack[] | null>(null);
   const [favoritedIds, setFavoritedIds] = useState<Set<string>>(new Set());
 
+  const [error, setError] = useState('');
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  async function remove(id: string) {
+    if (removing) return;
+    setRemoving(id);
+    setError('');
+    try {
+      await api.removeRecentlyPlayed(id);
+      setTracks((rows) => rows?.filter((track) => track.id !== id) ?? []);
+    } catch {
+      setError('Could not remove the song from your history.');
+    } finally {
+      setRemoving(null);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     api.me().then((user) => {
@@ -36,6 +53,7 @@ export default function RecentlyPlayedList() {
 
   return (
     <div className="track-list">
+      {error && <p role="alert">{error}</p>}
       {tracks.map((t, i) => (
         <TrackListItem
           key={`${t.id}-${t.playedAt}`}
@@ -43,6 +61,9 @@ export default function RecentlyPlayedList() {
           index={i + 1}
           initialFavorited={favoritedIds.has(t.id)}
           metaOverride={timeAgo(t.playedAt)}
+          onRemove={() => { void remove(t.id); }}
+          removeLabel={`Remove ${t.title} from recently played`}
+          removeDisabled={removing !== null}
         />
       ))}
       <style>{`

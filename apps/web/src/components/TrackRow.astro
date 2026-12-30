@@ -10,6 +10,7 @@ interface Props {
   artistId: string;
   genre?: string;
   album?: string;
+  albumId?: string;
   artwork: string;
   trackId: string;
   trackHref?: string;
@@ -19,7 +20,7 @@ interface Props {
   favoriteCount?: number;
 }
 
-const { index, title, artist, artistId, genre, album, artwork, trackId, trackHref, country, previewUrl, durationMs, favoriteCount } = Astro.props;
+const { index, title, artist, artistId, genre, album, albumId, artwork, trackId, trackHref, country, previewUrl, durationMs, favoriteCount } = Astro.props;
 const playable = Boolean(previewUrl);
 const displayArtists = getDisplayArtists(artist, artistId, country);
 ---
@@ -105,6 +106,8 @@ const displayArtists = getDisplayArtists(artist, artistId, country);
         data-title={title}
         data-artist={artist}
         data-album={album ?? ''}
+        data-album-id={albumId ?? ''}
+        data-country={country ?? ''}
         data-artwork={artwork}
         data-preview={previewUrl}
         data-duration={durationMs ?? ''}

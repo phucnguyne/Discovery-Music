@@ -1,26 +1,30 @@
 import { useEffect, useState } from 'react';
-import type { ArtistTrackSort, GenrePeriod, GenreTrack, Track } from '@music/types';
+import type { ArtistTrackSort, Track } from '@music/types';
 import { api } from '../../lib/api';
 import SearchTracks from './SearchTracks';
 
 type Source =
-  | { kind: 'genre'; slug: string; period: GenrePeriod; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean }
-  | { kind: 'artist'; id: string; sort: ArtistTrackSort; country?: string };
+  | { kind: 'genre'; slug: string; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean }
+  | { kind: 'artist'; id: string; sort: ArtistTrackSort; country?: string; moreHref?: string };
 
-type TrackPage = { tracks: (Track & Partial<Pick<GenreTrack, 'playCount'>>)[]; hasMore: boolean };
+type TrackPage = { tracks: Track[]; hasMore: boolean };
 type LoadState = { status: 'loading' | 'error' } | { status: 'ready'; page: TrackPage };
 const SECTION_TIMEOUT_MS = 6_000;
 
 export default function DeferredCatalogTracks({ source }: { source: Source }) {
-  const [load, setLoad] = useState<LoadState>({ status: 'loading' });
+  const [load, setLoad] = useState<LoadState>(() => source.kind === 'genre' && source.tracksAvailable !== false
+    ? { status: 'ready', page: source }
+    : { status: 'loading' });
+  const hasInitialCatalog = source.kind === 'genre' && source.tracksAvailable !== false;
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (hasInitialCatalog) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(SECTION_TIMEOUT_MS)]);
     const request = source.kind === 'genre'
-      ? api.genreTracks(source.slug, 0, source.period, signal).then((page) => {
-          if (!page.rankingAvailable) throw new Error('Listening rankings unavailable');
+      ? api.genreCatalog(source.slug, 0, signal).then((page) => {
+          if (page.tracksAvailable === false) throw new Error('Tracks unavailable');
           return page;
         })
       : api.artistTracks(source.id, 0, source.sort, source.country, signal);
@@ -31,50 +35,41 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
       if (!controller.signal.aborted) setLoad({ status: 'error' });
     });
     return () => controller.abort();
-  }, [source, attempt]);
+  }, [source, attempt, hasInitialCatalog]);
 
-  const isGenre = source.kind === 'genre';
-  const waitingForCatalog = isGenre && source.tracksAvailable === false;
-  const page = load.status === 'ready' ? load.page : isGenre ? source : null;
-  const ranked = isGenre && load.status === 'ready';
-  const hasPlays = ranked && Boolean(load.page.tracks.some(({ playCount }) => playCount));
-  const heading = isGenre
-    ? hasPlays ? 'Most played tracks' : 'Songs'
-    : source.sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks';
-
-  const pagination = isGenre
-    ? { genreSlug: source.slug, genrePeriod: source.period, genreCatalogOnly: !ranked }
+  const page = load.status === 'ready' ? load.page : null;
+  const heading = source.kind === 'genre' ? 'Songs' : source.sort === 'popular' ? 'Top songs on Apple Music' : 'Tracks';
+  const pagination = source.kind === 'genre'
+    ? { genreSlug: source.slug }
     : { artistId: source.id, artistSort: source.sort, artistCountry: source.country };
 
   return (
     <div data-deferred-tracks>
       {load.status === 'loading' && (
-        <p className="empty-state" role="status">{isGenre && !waitingForCatalog ? 'Loading listening rankings…' : 'Loading tracks…'}</p>
+        <p className="empty-state" role="status">Loading tracks…</p>
       )}
       {load.status === 'error' && (
         <div className="empty-state">
-          <p role="alert">{isGenre && !waitingForCatalog ? 'Listening rankings are temporarily unavailable.' : 'These tracks are temporarily unavailable.'}</p>
+          <p role="alert">These tracks are temporarily unavailable.</p>
           <button type="button" className="pill" onClick={() => {
             setLoad({ status: 'loading' });
             setAttempt((value) => value + 1);
           }}>Try again</button>
         </div>
       )}
-      {hasPlays && <p className="empty-state">Ranked by plays on Discovery Music.</p>}
       {page && page.tracks.length > 0 ? (
         <SearchTracks
-          key={load.status === 'ready' ? 'loaded' : 'catalog'}
           {...pagination}
           heading={heading}
           initialTracks={page.tracks}
           hasMore={page.hasMore}
-          hideLoadMore={load.status === 'loading'}
-          syncFavoritesOnRender={load.status === 'ready'}
+          syncFavoritesOnRender={!hasInitialCatalog}
+          moreArtistHref={source.kind === 'artist' ? source.moreHref : undefined}
         />
       ) : (
         <section className="section">
           <h2>{heading}</h2>
-          {(load.status === 'ready' || (isGenre && !waitingForCatalog)) && <p className="empty-state">No tracks found.</p>}
+          {load.status === 'ready' && <p className="empty-state">No tracks found.</p>}
         </section>
       )}
     </div>

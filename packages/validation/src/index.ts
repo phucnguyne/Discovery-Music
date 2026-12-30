@@ -1,6 +1,6 @@
 // packages/validation/src/index.ts
 import { z } from 'zod';
-import { APPLE_MUSIC_STOREFRONTS, ARTIST_TRACK_SORTS, DEFAULT_GENRE_PERIOD, GENRE_PERIODS, MUSIC_CHART_KINDS, MUSIC_CHART_LIMIT, MUSIC_CHART_PAGE_SIZE } from '@music/types';
+import { APPLE_MUSIC_STOREFRONTS, ARTIST_TRACK_SORTS, MUSIC_CHART_KINDS, MUSIC_CHART_LIMIT, MUSIC_CHART_PAGE_SIZE } from '@music/types';
 
 export const storefrontQuerySchema = z.string().regex(/^[a-z]{2}$/i).toLowerCase().default('us');
 
@@ -29,7 +29,6 @@ export const artistTracksQuerySchema = z.object({
 
 export const genreTracksQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(1000).multipleOf(10),
-  period: z.enum(GENRE_PERIODS).default(DEFAULT_GENRE_PERIOD),
 });
 
 export const genreSlugSchema = z.object({
@@ -79,7 +78,8 @@ export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export const recordListenSchema = z.object({
-  artistId: z.string().trim().min(1, 'artistId is required').max(64),
+  eventId: z.string().uuid().optional(),
+  artistId: z.string().trim().max(64),
   genre: z.string().trim().min(1).max(60).optional(),
   // Everything below is optional so recording a listen never fails just
   // because a chart-sourced track (see itunes-provider's chart mapping)
@@ -93,7 +93,7 @@ export const recordListenSchema = z.object({
   coverUrl: z.string().trim().max(2000).optional(),
   previewUrl: z.string().trim().max(2000).optional(),
   durationMs: z.number().int().positive().optional(),
-});
+}).refine((data) => !!data.artistId || !!(data.trackId && data.title && data.artistName), { message: 'track or artist is required' });
 
 export type RecordListenInput = z.infer<typeof recordListenSchema>;
 
@@ -103,7 +103,7 @@ export type RecordListenInput = z.infer<typeof recordListenSchema>;
 export const trackSnapshotSchema = z.object({
   trackId: z.string().trim().min(1, 'trackId is required').max(64),
   title: z.string().trim().min(1, 'title is required').max(300),
-  artistId: z.string().trim().min(1, 'artistId is required').max(64),
+  artistId: z.string().trim().max(64),
   artistName: z.string().trim().min(1, 'artistName is required').max(200),
   albumTitle: z.string().trim().max(300).optional(),
   coverUrl: z.string().trim().max(2000).optional(),
@@ -125,6 +125,7 @@ export type ArtistSnapshotInput = z.infer<typeof artistSnapshotSchema>;
 
 export const createPlaylistSchema = z.object({
   name: z.string().trim().min(1, 'name is required').max(100),
+  track: trackSnapshotSchema,
 });
 
 export type CreatePlaylistInput = z.infer<typeof createPlaylistSchema>;
@@ -136,6 +137,10 @@ export type CreatePlaylistInput = z.infer<typeof createPlaylistSchema>;
 export const updateAccountSchema = z
   .object({
     displayName: z.string().trim().min(1, 'display name is required').max(60).optional(),
+    avatar: z.union([
+      z.enum(['ocean', 'sunset', 'violet', 'forest']),
+      z.string().max(32_000).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/),
+    ]).nullable().optional(),
     currentPassword: z.string().min(1).max(72).optional(),
     newPassword: z
       .string()
@@ -149,7 +154,7 @@ export const updateAccountSchema = z
     message: 'current password is required to set a new password',
     path: ['currentPassword'],
   })
-  .refine((data) => data.displayName !== undefined || data.newPassword !== undefined, {
+  .refine((data) => data.displayName !== undefined || data.avatar !== undefined || data.newPassword !== undefined, {
     message: 'nothing to update',
   });
 

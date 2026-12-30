@@ -1,6 +1,7 @@
+import ProfileAvatar from './ProfileAvatar';
 import { useEffect, useState } from 'react';
 import { MusicApiError } from '@music/api-client';
-import type { FavoriteTrack, FollowedArtist, RecentlyPlayedTrack, User } from '@music/types';
+import type { FavoriteTrack, FollowedArtist, RecentlyPlayedTrack, MostPlayedTrack, User } from '@music/types';
 import { api } from '../../lib/api';
 import { thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
@@ -13,6 +14,7 @@ interface ProfileData {
 
 export default function ProfileOverview() {
   const [user, setUser] = useState<User | null>(null);
+  const [mostPlayed, setMostPlayed] = useState<MostPlayedTrack[]>([]);
   const [profileData, setProfileData] = useState<ProfileData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,6 +27,9 @@ export default function ProfileOverview() {
         return;
       }
       setUser(currentUser);
+      void api.mostPlayed(0, 3).then(({ tracks }) => {
+        if (!cancelled) setMostPlayed(tracks);
+      }).catch(() => undefined);
 
       const results = await Promise.allSettled([
         api.favorites(),
@@ -61,14 +66,13 @@ export default function ProfileOverview() {
 
   if (!user) return <p className="profile-overview__status">Loading your profile…</p>;
 
-  const initial = user.displayName.trim().slice(0, 1).toUpperCase();
   const memberSince = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(user.createdAt));
 
   return (
     <div className="profile-overview">
       <section className="profile-hero">
         <div className="profile-hero__identity">
-          <div className="profile-hero__avatar" aria-hidden="true">{initial}</div>
+          <ProfileAvatar className="profile-hero__avatar" avatar={user.avatar} name={user.displayName} />
           <div className="profile-hero__copy">
             <p className="profile-hero__eyebrow">Your listening profile</p>
             <h2>{user.displayName}</h2>
@@ -109,6 +113,14 @@ export default function ProfileOverview() {
             <span className="profile-stat__label">Recently played</span>
             <strong>{profileData?.recentlyPlayed.length ?? '—'}</strong>
             <span className="profile-stat__action">Listening history <span aria-hidden="true">→</span></span>
+          </a>
+          <a className="profile-stat profile-stat--played" href="/most-played">
+            <span className="profile-stat__icon" aria-hidden="true">♫</span>
+            <span className="profile-stat__label">Your most played</span>
+            {mostPlayed.length > 0 && <ol className="profile-top-songs">
+              {mostPlayed.map((track) => <li key={track.id}><span>{track.title}</span><small>{track.playCount}</small></li>)}
+            </ol>}
+            <span className="profile-stat__action">View your top songs <span aria-hidden="true">→</span></span>
           </a>
         </div>
       </section>
@@ -178,12 +190,16 @@ export default function ProfileOverview() {
         .profile-section-head h2 { margin-top: 5px; font-size: 1.35rem; }
         .profile-section-head__link { color: var(--ash); font-size: 0.8rem; white-space: nowrap; }
         .profile-section-head__link:hover { color: var(--amber); }
-        .profile-library__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+        .profile-library__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
         .profile-stat { position: relative; display: flex; flex-direction: column; min-height: 176px; padding: 20px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--ink-soft); transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease; }
         .profile-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--amber) 50%, var(--line)); box-shadow: var(--shadow-card); }
         .profile-stat__icon { position: absolute; top: 15px; right: 18px; color: color-mix(in srgb, var(--amber) 72%, var(--ash)); font-size: 1.35rem; }
         .profile-stat__label { color: var(--ash); font-size: 0.78rem; font-weight: 600; }
         .profile-stat strong { margin-top: 16px; font-family: var(--font-display); font-size: 2.1rem; line-height: 1; }
+        .profile-top-songs { margin: 9px 0 0; padding-left: 1.2rem; color: var(--ash); font-size: .8rem; }
+        .profile-top-songs li { padding: 3px 0; }
+        .profile-top-songs li span { color: var(--paper); }
+        .profile-top-songs small { float: right; }
         .profile-stat__action { display: flex; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 16px; color: var(--ash-dim); font-size: 0.72rem; }
         .profile-stat:hover .profile-stat__action { color: var(--amber); }
         .profile-recent { min-width: 0; }

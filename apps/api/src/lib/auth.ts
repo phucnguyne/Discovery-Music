@@ -84,6 +84,7 @@ export function toPublicUser(row: typeof users.$inferSelect): User {
     id: row.id,
     email: row.email,
     displayName: row.displayName,
+    avatar: row.avatar ?? undefined,
     createdAt: row.createdAt.toISOString(),
   };
 }

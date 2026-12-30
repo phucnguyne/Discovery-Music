@@ -18,7 +18,8 @@ const songs = Array.from({ length: 25 }, (_, index) => ({
   artistId: 501,
   artistName: artists[0].artistName,
   collectionName: 'Fixture Album',
-  artworkUrl100: coverUrl,
+  collectionId: 601,
+  artworkUrl100: `${coverUrl}?song=${1000 + index}`,
   previewUrl,
   trackTimeMillis: 30_000,
   releaseDate: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
@@ -45,7 +46,8 @@ globalThis.fetch = async (input, options) => {
   if (url.hostname !== 'itunes.apple.com') return realFetch(input, options);
   if (url.pathname.includes('/genres')) return Response.json({ 34: { subgenres: { 14: { name: 'Pop' } } } });
   if (url.pathname === '/search') {
-    const selectedSongs = songs.slice(0, Number(url.searchParams.get('limit'))).map((song) => ({ ...song, artworkUrl100: undefined }));
+    const covers = url.searchParams.get('term')?.toLowerCase() === 'fixture';
+    const selectedSongs = songs.slice(0, Number(url.searchParams.get('limit'))).map((song) => covers ? song : { ...song, artworkUrl100: undefined });
     return Response.json({ results: entity === 'musicArtist' ? artists : entity === 'album' ? [] : selectedSongs });
   }
 
@@ -85,7 +87,7 @@ fixture.use('/catalog/charts/*', async (c, next) => {
 });
 fixture.get('/fixture/preview.wav', () => new Response(wave, { headers: { 'Content-Type': 'audio/wav' } }));
 fixture.get('/fixture/cover.png', () => new Response(Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7iEAAAAASUVORK5CYII=', 'base64',
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQmNAARAwQCgAdzgSBHWZqAwAAAABJRU5ErkJggg==', 'base64',
 ), { headers: { 'Content-Type': 'image/png' } }));
 fixture.route('/', app);
 serve({ fetch: fixture.fetch, port: apiPort, hostname: '127.0.0.1' });

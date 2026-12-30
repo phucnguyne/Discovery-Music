@@ -139,13 +139,18 @@ test('anonymous charts skip favorites and support pagination', async (t) => {
   assert.deepEqual(accountRequests, ['/api/auth/me']);
 });
 
-test('genre with no ranked plays shows the song list without a play-count notice', async (t) => {
+test('genre displays catalog songs without fetching listening rankings', async (t) => {
   const page = await openPage(t);
-  await page.goto(`${web}/genre/pop?period=month`);
+  const rankingRequests = [];
+  page.on('request', (request) => {
+    if (request.url().includes('/catalog/genres/pop/tracks')) rankingRequests.push(request.url());
+  });
+  await page.goto(`${web}/genre/pop`);
   const tracks = page.locator('[data-deferred-tracks]');
   await tracks.getByRole('button', { name: 'Load more songs' }).waitFor();
   await tracks.getByRole('link', { name: 'Fixture Song 1', exact: true }).waitFor();
-  assert.equal(await tracks.getByText('No Discovery Music plays recorded for this period yet.', { exact: true }).count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: 'Listening period' }).count(), 0);
+  assert.deepEqual(rankingRequests, []);
 });
 
 test('logs in, creates a playlist and shows saved favorites after Astro navigation', async (t) => {
@@ -168,8 +173,9 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
     if (new URL(request.url()).pathname === '/api/auth/me') meRequests.push(request.url());
   });
   const nav = page.getByRole('navigation', { name: 'Primary' });
+  const firstTrack = { trackId: '1001', title: 'Fixture Song 2', artistId: '501', artistName: 'Sơn Tùng Fixture' };
   for (let i = 1; i <= 21; i++) {
-    const response = await page.request.post(`${web}/api/me/playlists`, { data: { name: `Fixture playlist ${i}` } });
+    const response = await page.request.post(`${web}/api/me/playlists`, { data: { name: `Fixture playlist ${i}`, track: firstTrack } });
     assert.equal(response.status(), 201);
   }
   await nav.getByRole('link', { name: 'Playlists' }).click();
@@ -177,10 +183,30 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
   await page.getByRole('button', { name: 'Load more playlists' }).click();
   await page.getByRole('link', { name: /^Fixture playlist 1\b/ }).waitFor();
   await page.getByPlaceholder('New playlist name').fill('Local browser playlist');
-  await page.getByRole('button', { name: 'Create playlist' }).click();
+  assert.equal(await page.getByRole('button', { name: 'Create playlist', exact: true }).isDisabled(), true);
+  await page.getByRole('searchbox', { name: 'Search for a first song' }).fill('fixture');
+  await page.getByRole('button', { name: 'Find song' }).click();
+  await page.getByRole('combobox', { name: 'First song', exact: true }).selectOption('1000');
+  await page.getByRole('button', { name: 'Create playlist', exact: true }).click();
   await page.getByRole('link', { name: /Local browser playlist/ }).waitFor();
   await nav.getByRole('link', { name: 'Charts' }).click();
   const heart = page.locator('[data-favorite-button][data-track-id="1000"]').first();
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const slowWrite = async (route) => {
+    if (route.request().method() === 'POST') await gate.promise;
+    await route.continue();
+  };
+  await page.route('**/api/me/favorites', slowWrite);
+  const removed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/favorites/1000'
+    && response.request().method() === 'DELETE' && response.ok());
+  await heart.click();
+  assert.equal(await heart.getAttribute('aria-pressed'), 'true');
+  await heart.click();
+  assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+  gate.resolve();
+  await removed;
+  await page.unroute('**/api/me/favorites', slowWrite);
   const saved = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/favorites'
     && response.request().method() === 'POST' && response.ok());
   await heart.click();
@@ -197,6 +223,96 @@ test('logs in, creates a playlist and shows saved favorites after Astro navigati
   await picker.getByRole('button', { name: /^Fixture playlist 1\b/ }).click();
   await picker.getByText('Added ✓').waitFor();
   assert.equal(meRequests.length, 0);
+});
+
+test('uploads an avatar and removes a song from personal listening history', async (t) => {
+  const page = await openPage(t);
+  const credentials = { email: 'profile-browser@example.test', password: 'browser-password-2026', displayName: 'Profile Listener' };
+  assert.equal((await page.request.post(`${web}/api/auth/signup`, { data: credentials })).status(), 201);
+  await page.goto(`${web}/account`);
+  await page.getByLabel('Upload a photo').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGMQmNAARAwQCgAdzgSBHWZqAwAAAABJRU5ErkJggg==', 'base64'),
+  });
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await page.getByText('Saved.', { exact: true }).waitFor();
+  await page.getByRole('link', { name: /View profile/ }).click();
+  assert.match(await page.locator('.profile-hero__avatar img').getAttribute('src'), /^data:image\/jpeg;base64,/);
+
+  const listen = { trackId: '1000', title: 'Fixture Song 1', artistId: '501', artistName: 'Sơn Tùng Fixture' };
+  assert.equal((await page.request.post(`${web}/api/me/listening-events`, { data: listen })).status(), 201);
+  await page.getByRole('link', { name: /Your most played/ }).click();
+  await page.getByText('1 play', { exact: true }).waitFor();
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Recently played' }).click();
+  await page.getByRole('button', { name: 'Remove Fixture Song 1 from recently played' }).click();
+  await page.getByText(/Nothing played yet/).waitFor();
+});
+
+test('fills the queue from a song, changes artwork cleanly and opens radio and compact controls', async (t) => {
+  const page = await openPage(t);
+  await page.addInitScript(() => { Object.defineProperty(window, 'documentPictureInPicture', { value: undefined }); });
+  let finishImage;
+  const imagePending = new Promise((resolve) => { finishImage = resolve; });
+  t.after(finishImage);
+  await page.route('**/fixture/cover.png?song=1002', async (route) => {
+    await imagePending;
+    await route.continue();
+  });
+  await page.goto(`${web}/radio/1000`);
+  await page.getByRole('heading', { name: 'Fixture Song 1 radio' }).waitFor();
+  const start = page.getByRole('region', { name: 'Songs in this radio' }).locator('[data-play-button][data-track-id="1000"]');
+  // Start from one searched preview so related tracks must come from the API.
+  const search = page.getByRole('combobox', { name: 'Search songs and artists' });
+  await start.waitFor();
+  await search.fill('fixture');
+  const suggestion = page.getByRole('option', { name: /Play preview: Fixture Song 1 by/ });
+  const related = page.waitForResponse((response) => new URL(response.url()).pathname === '/catalog/tracks/1000/related');
+  await suggestion.click();
+  assert.equal((await related).status(), 200);
+  const player = page.locator('.player');
+  await player.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Next in queue' }).waitFor();
+  await player.getByRole('button', { name: 'Open queue' }).click();
+  const queue = page.getByRole('dialog', { name: 'Queue' });
+  await queue.getByText('Fixture Song 6', { exact: true }).waitFor();
+  await queue.getByLabel('More options for Fixture Song 2', { exact: true }).click();
+  assert.equal(await queue.getByRole('link', { name: 'Go to song radio' }).getAttribute('href'), '/radio/1001');
+  assert.equal(await queue.getByRole('link', { name: 'Go to album' }).getAttribute('href'), '/album/601');
+  await queue.getByRole('button', { name: 'Remove from queue' }).click();
+  assert.equal(await queue.getByText('Fixture Song 2', { exact: true }).count(), 0);
+  await queue.getByRole('button', { name: 'Close queue' }).click();
+  await player.getByRole('button', { name: 'Next track' }).click();
+  await player.getByText('Fixture Song 3', { exact: true }).waitFor();
+  const art = player.locator('.player__art img');
+  assert.match(await art.getAttribute('src'), /song=1002/);
+  assert.equal(await art.getAttribute('data-loaded'), 'false');
+  finishImage();
+  await player.locator('.player__art img[data-loaded="true"]').waitFor();
+  await player.getByRole('button', { name: 'Open miniplayer' }).click();
+  await page.locator('.player--mini').waitFor();
+  await player.getByRole('button', { name: 'Restore player' }).click();
+  await player.getByRole('button', { name: 'Enter fullscreen' }).click();
+  await page.locator('.player--expanded').waitFor();
+  await player.getByRole('button', { name: 'Exit fullscreen' }).click();
+  await page.locator('.player--expanded').waitFor({ state: 'hidden' });
+});
+
+test('remembers completed searches on this browser and clears them', async (t) => {
+  const page = await openPage(t);
+  await page.goto(`${web}/search`);
+  const input = page.getByRole('combobox', { name: 'Search songs and artists' });
+  await input.fill('Sơn Tùng');
+  await input.press('Enter');
+  await page.waitForURL(/\/search\?q=/);
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+  const recent = page.getByRole('listbox', { name: 'Recent searches' });
+  await recent.getByRole('option', { name: 'Sơn Tùng' }).waitFor();
+  await page.getByRole('button', { name: 'Clear all searches' }).click();
+  await recent.waitFor({ state: 'hidden' });
+  await page.reload();
+  await input.focus();
+  assert.equal(await recent.count(), 0);
 });
 
 test('honors an early Play click, keeps seek time when paused and preserves the player', async (t) => {

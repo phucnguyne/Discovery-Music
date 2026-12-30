@@ -10,6 +10,7 @@
 export const PLAY_TRACK_EVENT = 'musicdisco:play-track';
 export const PLAY_STATE_EVENT = 'musicdisco:play-state';
 export const TOGGLE_PLAY_EVENT = 'musicdisco:toggle-play';
+export const PLAY_QUEUE_ITEM_EVENT = 'musicdisco:play-queue-item';
 export const OPEN_QUEUE_EVENT = 'musicdisco:open-queue';
 
 export interface PlayTrackDetail {
@@ -17,6 +18,8 @@ export interface PlayTrackDetail {
   title: string;
   artist: string;
   album?: string;
+  albumId?: string;
+  country?: string;
   artwork: string;
   previewUrl: string;
   durationMs?: number;

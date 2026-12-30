@@ -12,6 +12,8 @@ export default function PlaylistDetailView({ playlistId }: Props) {
   const [detail, setDetail] = useState<PlaylistDetail | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const [removing, setRemoving] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,15 +43,20 @@ export default function PlaylistDetailView({ playlistId }: Props) {
   }, [playlistId]);
 
   async function handleRemoveTrack(trackId: string) {
-    await api.removeFromPlaylist(playlistId, trackId);
-    setDetail((prev) =>
-      prev
-        ? {
-            playlist: { ...prev.playlist, trackCount: prev.playlist.trackCount - 1 },
-            tracks: prev.tracks.filter((t) => t.id !== trackId),
-          }
-        : prev,
-    );
+    if (removing) return;
+    setRemoving(true);
+    setRemoveError('');
+    try {
+      await api.removeFromPlaylist(playlistId, trackId);
+      setDetail((previous) => previous ? {
+        playlist: { ...previous.playlist, trackCount: previous.playlist.trackCount - 1 },
+        tracks: previous.tracks.filter((track) => track.id !== trackId),
+      } : previous);
+    } catch (error) {
+      setRemoveError(error instanceof MusicApiError ? error.message : 'Unable to remove this song.');
+    } finally {
+      setRemoving(false);
+    }
   }
 
   async function handleDeletePlaylist() {
@@ -86,6 +93,7 @@ export default function PlaylistDetailView({ playlistId }: Props) {
         </button>
       </div>
 
+      {removeError && <p role="alert" className="empty-state">{removeError}</p>}
       {detail.tracks.length === 0 ? (
         <p className="list-status">No tracks yet — use the + button on any song to add it here.</p>
       ) : (
@@ -96,6 +104,7 @@ export default function PlaylistDetailView({ playlistId }: Props) {
               track={t}
               index={i + 1}
               onRemove={() => handleRemoveTrack(t.id)}
+              removeDisabled={removing}
               removeLabel={`Remove ${t.title} from this playlist`}
             />
           ))}

@@ -30,6 +30,7 @@ const isTracks = page.kind === 'songs';
         artistId={track.artistId}
         genre={track.genre}
         album={track.albumTitle}
+        albumId={track.albumId}
         artwork={track.coverUrl}
         trackId={track.id}
         trackHref={!track.artistId && track.viewUrl?.startsWith('https://music.apple.com/') ? track.viewUrl : undefined}

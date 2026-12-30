@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { MusicApiError } from '@music/api-client';
+import ProfileAvatar, { avatarPresets } from './ProfileAvatar';
+import { prepareAvatar } from '../../lib/profile-avatar.client';
 import type { User } from '@music/types';
 
 export default function AccountForm() {
@@ -36,6 +38,24 @@ export default function AccountForm() {
 function AccountFormFields({ user }: { user: User }) {
   const [displayName, setDisplayName] = useState(user.displayName);
   const [savedName, setSavedName] = useState(user.displayName);
+  const [avatar, setAvatar] = useState<string | null>(user.avatar ?? null);
+  const [savedAvatar, setSavedAvatar] = useState<string | null>(user.avatar ?? null);
+  const [preparingAvatar, setPreparingAvatar] = useState(false);
+
+  async function uploadAvatar(file?: File) {
+    if (!file) return;
+    setPreparingAvatar(true);
+    setNameError(null);
+    try {
+      setAvatar(await prepareAvatar(file));
+      setNameStatus('idle');
+    } catch (error) {
+      setNameStatus('error');
+      setNameError(error instanceof Error ? error.message : 'Could not read this image.');
+    } finally {
+      setPreparingAvatar(false);
+    }
+  }
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
@@ -47,12 +67,13 @@ function AccountFormFields({ user }: { user: User }) {
 
   async function onSaveName(e: { preventDefault(): void }) {
     e.preventDefault();
-    if (displayName.trim() === user.displayName) return;
+    if (displayName.trim() === savedName && avatar === savedAvatar) return;
     setNameStatus('saving');
     setNameError(null);
     try {
-      const updatedUser = await api.updateAccount({ displayName: displayName.trim() });
+      const updatedUser = await api.updateAccount({ displayName: displayName.trim(), avatar });
       setSavedName(updatedUser.displayName);
+      setSavedAvatar(updatedUser.avatar ?? null);
       setNameStatus('saved');
     } catch (err) {
       setNameStatus('error');
@@ -77,7 +98,7 @@ function AccountFormFields({ user }: { user: User }) {
     <div className="account-settings">
       <section className="account-hero" aria-labelledby="account-hero-title">
         <div className="account-hero__identity">
-          <div className="account-hero__avatar" aria-hidden="true">{savedName.trim().slice(0, 1).toUpperCase()}</div>
+          <ProfileAvatar className="account-hero__avatar" avatar={avatar} name={savedName} />
           <div className="account-hero__copy">
             <p className="account-hero__eyebrow">Your account</p>
             <h2 id="account-hero-title">{savedName}</h2>
@@ -100,7 +121,7 @@ function AccountFormFields({ user }: { user: User }) {
         <div className="account-forms">
       <form className="auth-form" onSubmit={onSaveName}>
         <div className="auth-form__intro">
-          <span className="auth-form__icon" aria-hidden="true">◎</span>
+          <span className="auth-form__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="8" r="3.2" /><path d="M5 20v-1a7 7 0 0 1 14 0v1" strokeLinecap="round" /></svg></span>
           <div>
             <h2 className="account-forms__heading">Profile details</h2>
             <p>Choose how your name appears around your library.</p>
@@ -120,21 +141,39 @@ function AccountFormFields({ user }: { user: User }) {
           />
         </label>
 
+        <fieldset className="avatar-picker" disabled={preparingAvatar || nameStatus === 'saving'}>
+          <legend>Profile picture</legend>
+          <div className="avatar-picker__choices">
+            {avatarPresets.map((preset) => (
+              <button key={preset} type="button" aria-label={`Use ${preset} avatar`} aria-pressed={avatar === preset}
+                onClick={() => { setAvatar(preset); setNameStatus('idle'); }}>
+                <ProfileAvatar avatar={preset} name={displayName} />
+              </button>
+            ))}
+          </div>
+          <label className="auth-form__field">
+            <span>Upload a photo</span>
+            <input aria-label="Upload a photo" type="file" accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => { void uploadAvatar(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+          </label>
+          {avatar && <button type="button" className="pill" onClick={() => setAvatar(null)}>Remove photo</button>}
+        </fieldset>
+
         {nameStatus === 'error' && nameError && <p className="auth-form__error">{nameError}</p>}
         {nameStatus === 'saved' && <p className="auth-form__success">Saved.</p>}
 
         <button
           type="submit"
           className="auth-form__submit"
-          disabled={nameStatus === 'saving' || displayName.trim() === savedName || !displayName.trim()}
+          disabled={nameStatus === 'saving' || preparingAvatar || (displayName.trim() === savedName && avatar === savedAvatar) || !displayName.trim()}
         >
-          {nameStatus === 'saving' ? 'Saving…' : 'Save name'}
+          {nameStatus === 'saving' ? 'Saving…' : 'Save profile'}
         </button>
       </form>
 
       <form className="auth-form" onSubmit={onSavePassword}>
         <div className="auth-form__intro">
-          <span className="auth-form__icon" aria-hidden="true">⌑</span>
+          <span className="auth-form__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7"><rect x="5" y="10" width="14" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" strokeLinecap="round" /></svg></span>
           <div>
             <h2 className="account-forms__heading">Password & security</h2>
             <p>Use a strong password to help protect your account.</p>

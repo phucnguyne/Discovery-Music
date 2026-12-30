@@ -13,11 +13,10 @@ import type {
   MusicChartKind,
   MusicChartPage,
   Genre,
-  GenrePeriod,
-  GenreTrackPage,
   SearchSuggestions,
   ListeningEvent,
   RecentlyPlayedTrack,
+  MostPlayedTrack,
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,
@@ -28,7 +27,6 @@ import type {
   User,
 } from '@music/types';
 import { API_BASE_URL } from '@music/config';
-import { DEFAULT_GENRE_PERIOD } from '@music/types';
 
 export interface MusicApiClientOptions {
   baseUrl?: string;
@@ -49,6 +47,10 @@ function withStorefront(path: string, country?: string) {
   if (!country) return path;
   const separator = path.includes('?') ? '&' : '?';
   return `${path}${separator}country=${encodeURIComponent(country)}`;
+}
+
+function snapshotTrack({ id, title, artistId, artistName, albumTitle, coverUrl, previewUrl, durationMs, genre }: Track) {
+  return { trackId: id, title, artistId, artistName, albumTitle, coverUrl, previewUrl, durationMs, genre };
 }
 
 export function createMusicApiClient(options: MusicApiClientOptions = {}) {
@@ -106,20 +108,14 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     track: (id: string, country?: string) => request<Track>(withStorefront(`/catalog/tracks/${encodeURIComponent(id)}`, country)),
     genres: () => request<Genre[]>('/catalog/genres'),
     featuredGenres: () => request<Genre[]>('/catalog/genres/featured', { credentials: 'omit' }),
-    genre: (slug: string, period: GenrePeriod = DEFAULT_GENRE_PERIOD) =>
-      request<GenreTrackPage & { genre: Genre; albums: Album[] }>(
-        `/catalog/genres/${encodeURIComponent(slug)}?period=${period}`,
-      ),
-    genreTracks: (slug: string, offset: number, period: GenrePeriod = DEFAULT_GENRE_PERIOD, signal?: AbortSignal) =>
-      request<GenreTrackPage>(
-        `/catalog/genres/${encodeURIComponent(slug)}/tracks?offset=${offset}&period=${period}`,
-        { signal },
-      ),
-    genreCatalog: (slug: string, offset = 0) =>
+    relatedTracks: (id: string, country?: string, signal?: AbortSignal) =>
+      request<{ seed: Track; tracks: Track[] }>(withStorefront(`/catalog/tracks/${encodeURIComponent(id)}/related`, country), { signal }),
+    genreCatalog: (slug: string, offset = 0, signal?: AbortSignal) =>
       request<{
         genre: Genre; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean; albums: Album[]; albumsAvailable: boolean;
       }>(
         `/catalog/genres/${encodeURIComponent(slug)}/catalog?offset=${offset}`,
+        { signal },
       ),
     artist: (id: string, sort: ArtistTrackSort = 'popular', country?: string) =>
       request<ArtistProfile>(withStorefront(`/catalog/artists/${encodeURIComponent(id)}?sort=${sort}`, country)),
@@ -161,7 +157,7 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       }
     },
 
-    updateAccount: (input: { displayName?: string; currentPassword?: string; newPassword?: string }) =>
+    updateAccount: (input: { displayName?: string; avatar?: string | null; currentPassword?: string; newPassword?: string }) =>
       request<User>('/me', { method: 'PATCH', body: JSON.stringify(input) }),
 
     /** Fire-and-forget: called from the player the moment a track actually
@@ -172,23 +168,17 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
      * artistId/genre) so it can double as the "Recently played" source —
      * see apps/api's listening_events table. */
     recordListen: async (track: Track): Promise<void> => {
+      const eventId = globalThis.crypto?.randomUUID?.();
+      const send = () => request<null>('/me/listening-events', {
+        method: 'POST',
+        body: JSON.stringify({ ...snapshotTrack(track), eventId }),
+      });
       try {
-        await request<null>('/me/listening-events', {
-          method: 'POST',
-          body: JSON.stringify({
-            artistId: track.artistId,
-            genre: track.genre,
-            trackId: track.id,
-            title: track.title,
-            artistName: track.artistName,
-            albumTitle: track.albumTitle,
-            coverUrl: track.coverUrl,
-            previewUrl: track.previewUrl,
-            durationMs: track.durationMs,
-          }),
-        });
-      } catch {
-        // best-effort — see doc comment above
+        await send();
+      } catch (error) {
+        if (eventId && error instanceof MusicApiError && (error.status === undefined || error.status >= 500)) {
+          await send().catch(() => undefined);
+        }
       }
     },
 
@@ -220,6 +210,11 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       }
     },
 
+    recommendations: () => request<{ tracks: Track[]; seeds: string[] }>('/me/recommendations'),
+    removeRecentlyPlayed: (id: string) =>
+      request<null>(`/me/recently-played/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    mostPlayed: (offset = 0, limit = 20) =>
+      request<{ tracks: MostPlayedTrack[]; hasMore: boolean }>(`/me/most-played?offset=${offset}&limit=${limit}`),
     favorites: (cookieHeader?: string | null) =>
       request<FavoriteTrack[]>('/me/favorites', cookieHeader ? { headers: { Cookie: cookieHeader } } : undefined),
     /** Never throws — an unreachable API or logged-out state both just
@@ -279,8 +274,8 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
       if (cursor) params.set('cursor', cursor);
       return request<PlaylistPage>(`/me/playlists?${params}`);
     },
-    createPlaylist: (name: string) =>
-      request<PlaylistSummary>('/me/playlists', { method: 'POST', body: JSON.stringify({ name }) }),
+    createPlaylist: (name: string, track: Track) =>
+      request<PlaylistSummary>('/me/playlists', { method: 'POST', body: JSON.stringify({ name, track: snapshotTrack(track) }) }),
     deletePlaylist: (playlistId: string) => request<null>(`/me/playlists/${encodeURIComponent(playlistId)}`, { method: 'DELETE' }),
     playlist: (playlistId: string, cookieHeader?: string | null) =>
       request<PlaylistDetail>(
@@ -290,17 +285,7 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     addToPlaylist: (playlistId: string, track: Track) =>
       request<null>(`/me/playlists/${encodeURIComponent(playlistId)}/tracks`, {
         method: 'POST',
-        body: JSON.stringify({
-          trackId: track.id,
-          title: track.title,
-          artistId: track.artistId,
-          artistName: track.artistName,
-          albumTitle: track.albumTitle,
-          coverUrl: track.coverUrl,
-          previewUrl: track.previewUrl,
-          durationMs: track.durationMs,
-          genre: track.genre,
-        }),
+        body: JSON.stringify(snapshotTrack(track)),
       }),
     removeFromPlaylist: (playlistId: string, trackId: string) =>
       request<null>(`/me/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`, {
@@ -319,6 +304,7 @@ export type {
   User,
   ListeningEvent,
   RecentlyPlayedTrack,
+  MostPlayedTrack,
   FavoriteTrack,
   FollowedArtist,
   PlaylistSummary,

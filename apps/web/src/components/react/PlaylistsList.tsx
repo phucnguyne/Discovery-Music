@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
-import type { PlaylistSummary } from '@music/types';
+import type { PlaylistSummary, Track } from '@music/types';
 
 export default function PlaylistsList() {
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null);
@@ -8,6 +8,13 @@ export default function PlaylistsList() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
+  const [suggestions, setSuggestions] = useState<Track[]>([]);
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [seedId, setSeedId] = useState('');
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const choices = [...new Map([...suggestions, ...searchResults].filter((track) => track.artistName)
+    .map((track) => [track.id, track])).values()];
   const [creating, setCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -19,6 +26,9 @@ export default function PlaylistsList() {
         window.location.href = '/login';
         return;
       }
+      void Promise.allSettled([api.recentlyPlayed(), api.favorites()]).then((results) => {
+        if (!cancelled) setSuggestions(results.flatMap<Track>((result) => result.status === 'fulfilled' ? result.value.slice(0, 6) : []));
+      });
       return api.playlistPage().then((page) => {
         if (cancelled) return;
         setPlaylists(page.playlists);
@@ -47,14 +57,34 @@ export default function PlaylistsList() {
     }
   }
 
+  async function searchTracks() {
+    if (!query.trim() || searching) return;
+    setSearching(true);
+    setError(null);
+    try {
+      const result = await api.searchTracks(query.trim(), 0);
+      setSearchResults(result.tracks);
+      if (!result.tracks.some((track) => track.artistName)) setError('No songs found. Try a different title or artist.');
+    } catch {
+      setError('Could not search for songs.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
   async function handleCreate(e: { preventDefault(): void }) {
     e.preventDefault();
-    if (!newName.trim()) return;
+    const firstTrack = choices.find((track) => track.id === seedId);
+    if (!newName.trim() || !firstTrack || creating) return;
     setCreating(true);
+    setError(null);
     try {
-      const created = await api.createPlaylist(newName.trim());
+      const created = await api.createPlaylist(newName.trim(), firstTrack);
       setPlaylists((prev) => [created, ...(prev ?? [])]);
       setNewName('');
+      setSeedId('');
+    } catch {
+      setError('Could not create your playlist.');
     } finally {
       setCreating(false);
     }
@@ -80,7 +110,23 @@ export default function PlaylistsList() {
           onChange={(e) => setNewName(e.target.value)}
           maxLength={100}
         />
-        <button type="submit" disabled={!newName.trim() || creating || playlists === null}>
+        <label className="playlist-seed">
+          <span>First song</span>
+          <select aria-label="First song" value={seedId} onChange={(event) => setSeedId(event.target.value)} required>
+            <option value="">Choose a song</option>
+            {choices.map((track) => <option key={track.id} value={track.id}>{track.title} — {track.artistName}</option>)}
+          </select>
+        </label>
+        <div className="playlist-search">
+          <input type="search" aria-label="Search for a first song" placeholder="Search for a song" maxLength={200}
+            value={query} onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchTracks(); } }} />
+          <button type="button" onClick={() => void searchTracks()} disabled={searching || !query.trim()}>
+            {searching ? 'Searching…' : 'Find song'}
+          </button>
+        </div>
+        {!suggestions.length && <p className="list-status">Search for a song to start your playlist.</p>}
+        <button type="submit" disabled={!newName.trim() || !seedId || creating || playlists === null}>
           {creating ? 'Creating…' : 'Create playlist'}
         </button>
       </form>
@@ -121,6 +167,10 @@ export default function PlaylistsList() {
       )}
 
       <style>{`
+        .playlist-seed { display: grid; gap: 5px; min-width: 0; font-size: .84rem; }
+        .playlist-seed select { max-width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: var(--radius-s); color: var(--paper); background: var(--ink-soft); }
+        .playlist-search { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
         .playlists-page { display: flex; flex-direction: column; gap: 24px; }
         .playlists-create { display: flex; gap: 10px; max-width: 420px; }
         .playlists-create input {

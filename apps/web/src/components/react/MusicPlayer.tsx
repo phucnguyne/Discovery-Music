@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { OPEN_QUEUE_EVENT, PLAY_STATE_EVENT, TOGGLE_PLAY_EVENT, dispatchPlayTrack, listenForPlayTrack, type PlayTrackDetail } from '../../lib/events';
+import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { OPEN_QUEUE_EVENT, PLAY_STATE_EVENT, TOGGLE_PLAY_EVENT, PLAY_QUEUE_ITEM_EVENT, listenForPlayTrack, type PlayTrackDetail } from '../../lib/events';
 import { api } from '../../lib/api';
 import { ignoresShortcut } from '../../lib/keyboard';
 import { thumbSrc } from '../../lib/format';
+import PlayerArtwork, { panelCoverSize, playerThumbnailSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
+import { finishQueueSearch, playableTrack, readInitialQueue, readQueue, replaceQueue, selectQueuedTrack, startQueueSearch, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
+import '../../styles/player.css';
 
-const BAR_COUNT = 40;
+type PictureInPictureWindow = Window & {
+  documentPictureInPicture?: { requestWindow: (options: { width: number; height: number }) => Promise<Window> };
+};
 type RepeatMode = 'off' | 'track' | 'list';
 
 function formatTime(seconds: number): string {
@@ -17,8 +23,7 @@ function formatTime(seconds: number): string {
 
 export default function MusicPlayer() {
   const [current, setCurrent] = useState<PlayTrackDetail | null>(null);
-  const [queue, setQueue] = useState<PlayTrackDetail[]>([]);
-  const [queueIndex, setQueueIndex] = useState(0);
+  const { tracks: queue, index: queueIndex, searching } = useSyncExternalStore(subscribeQueue, readQueue, readInitialQueue);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0); // seconds
   const [duration, setDuration] = useState(30); // preview clips are ~30s
@@ -29,18 +34,15 @@ export default function MusicPlayer() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playRequest = useRef(0);
-  const waveformRef = useRef<HTMLDivElement>(null);
+  const playerRef = useRef<HTMLDivElement>(null);
+  const waitingNext = useRef(false);
+  const [expanded, setExpanded] = useState(false);
+  const [mini, setMini] = useState(false);
+  const [floatingWindow, setFloatingWindow] = useState<Window | null>(null);
+  const floatingRef = useRef<Window | null>(null);
+  const relatedRequest = useRef<AbortController | null>(null);
+  const attempted = useRef(new Set<string>());
 
-  // Set up the <audio> element once. Deliberately NOT routed through the Web
-  // Audio API (no createMediaElementSource/AnalyserNode) — the iTunes preview
-  // CDN doesn't reliably send CORS headers, and connecting a cross-origin
-  // media element into a Web Audio graph without CORS gets it silently muted
-  // by the browser even though playback otherwise looks like it's working
-  // (currentTime advances, play() resolves). Keeping the <audio> element's
-  // own default output path guarantees sound actually plays; the waveform
-  // below is a lightweight simulated animation instead of real frequency
-  // analysis — a deliberate trade so audio reliability never depends on a
-  // CDN header we don't control.
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'metadata';
@@ -48,16 +50,15 @@ export default function MusicPlayer() {
     audioRef.current = audio;
 
     const onTime = () => setProgress(audio.currentTime);
-    const onLoaded = () => setDuration(audio.duration || 30);
+    const onLoaded = () => setDuration(Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30);
     const onEnded = () => {
       const mode = repeatModeRef.current;
-      if (mode === 'track') {
-        playAtIndex(queueIndexRef.current);
-      } else if (mode === 'list') {
-        playAtIndex(queueIndexRef.current + 1);
-      } else if (autoplayNextRef.current && queueIndexRef.current < queueRef.current.length - 1) {
-        playAtIndex(queueIndexRef.current + 1);
-      } else {
+      const { index, tracks } = readQueue();
+      if (mode === 'track') playAtIndex(index);
+      else if (mode === 'list') playAtIndex((index + 1) % tracks.length);
+      else if (autoplayNextRef.current && tracks[index + 1]) playAtIndex(index + 1);
+      else {
+        waitingNext.current = autoplayNextRef.current;
         setIsPlaying(false);
       }
     };
@@ -84,40 +85,15 @@ export default function MusicPlayer() {
     return () => window.removeEventListener(TOGGLE_PLAY_EVENT, handler);
   });
 
-  // Keep a ref mirror of queueIndex/queue so the 'ended' handler (bound once)
-  // always sees fresh values without re-registering the audio element.
-  const queueIndexRef = useRef(0);
-  const queueRef = useRef<PlayTrackDetail[]>([]);
   const repeatModeRef = useRef<RepeatMode>('off');
   const autoplayNextRef = useRef(true);
-  useEffect(() => {
-    queueIndexRef.current = queueIndex;
-  }, [queueIndex]);
-  useEffect(() => {
-    queueRef.current = queue;
-  }, [queue]);
-  useEffect(() => {
-    repeatModeRef.current = repeatMode;
-  }, [repeatMode]);
-  useEffect(() => {
-    autoplayNextRef.current = autoplayNext;
-  }, [autoplayNext]);
+  useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
+  useEffect(() => { autoplayNextRef.current = autoplayNext; }, [autoplayNext]);
 
-  const playAtIndex = useCallback((idx: number) => {
-    const q = queueRef.current;
-    if (!q.length) return;
-    const clamped = ((idx % q.length) + q.length) % q.length;
-    const nextTrack = q[clamped];
-    dispatchPlayTrack({ ...nextTrack, queue: q, queueIndex: clamped });
-  }, []);
-
-
-
-  function loadTrack(track: PlayTrackDetail, newQueue: PlayTrackDetail[], idx: number) {
+  const loadTrack = useCallback((track: PlayTrackDetail) => {
+    waitingNext.current = false;
     setError(null);
     setCurrent(track);
-    setQueue(newQueue);
-    setQueueIndex(idx);
     setIsPlaying(false);
     setProgress(0);
     const audio = audioRef.current;
@@ -125,66 +101,117 @@ export default function MusicPlayer() {
     const request = ++playRequest.current;
     setDuration(30);
     audio.src = track.previewUrl;
-    audio
-      .play()
-      .then(() => {
-        if (request !== playRequest.current) return;
-        setIsPlaying(true);
-        // Fire-and-forget, only once playback actually started (not on a
-        // merely-queued track) — this single call site covers every way a
-        // track can start: initial click, search, next/prev, and
-        // auto-advance on 'ended', so recording happens exactly once per
-        // real play, not once per UI element that could trigger one.
-        if (track.artistId) {
-          void api.recordListen({
-            id: track.id,
-            title: track.title,
-            artistId: track.artistId,
-            artistName: track.artist,
-            albumTitle: track.album,
-            coverUrl: track.artwork,
-            previewUrl: track.previewUrl,
-            durationMs: track.durationMs,
-            genre: track.genre,
-          });
-        }
-      })
-      .catch(() => {
-        if (request === playRequest.current) setError('Playback was blocked — tap play again.');
-      });
-  }
+    audio.play().then(() => {
+      if (request !== playRequest.current) return;
+      setIsPlaying(true);
+      void api.recordListen(trackSnapshot(track));
+    }).catch(() => {
+      if (request === playRequest.current) setError('Playback was blocked. Tap play again.');
+    });
+  }, []);
 
-  // Listen for the global "play this track" broadcast from static islands.
-  useEffect(() => listenForPlayTrack((detail) => {
-      const q = detail.queue && detail.queue.length ? detail.queue : [detail];
-      const idx = typeof detail.queueIndex === 'number' ? detail.queueIndex : q.findIndex((t) => t.id === detail.id);
-      loadTrack(detail, q, Math.max(idx, 0));
-  }), []);
+  const playAtIndex = useCallback((index: number) => {
+    const track = selectQueuedTrack(index);
+    if (track) loadTrack(track);
+  }, [loadTrack]);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    const bars = waveformRef.current?.querySelectorAll('span');
-    if (!audio || !bars || !isPlaying || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-
-    let frame: number;
-    function draw() {
-      const time = audio?.currentTime ?? 0;
-      bars?.forEach((bar, index) => {
-        const phase = index * 0.35;
-        const wave = Math.sin(time * 6 + phase) * 0.5 +
-          Math.sin(time * 11 + phase * 1.7) * 0.3 +
-          Math.sin(time * 2.3 + phase * 0.4) * 0.2;
-        bar.style.setProperty('--wave-height', `${6 + (wave * 0.5 + 0.5) * 26}px`);
-      });
-      frame = requestAnimationFrame(draw);
-    }
-
-    frame = requestAnimationFrame(draw);
+    const stop = listenForPlayTrack((detail) => {
+      if (!detail.previewUrl) return;
+      relatedRequest.current?.abort();
+      attempted.current.clear();
+      replaceQueue(detail);
+      loadTrack(detail);
+    });
+    const playQueued = (event: Event) => playAtIndex((event as CustomEvent<number>).detail);
+    window.addEventListener(PLAY_QUEUE_ITEM_EVENT, playQueued);
     return () => {
-      cancelAnimationFrame(frame);
-      bars.forEach((bar) => bar.style.removeProperty('--wave-height'));
+      stop();
+      relatedRequest.current?.abort();
+      window.removeEventListener(PLAY_QUEUE_ITEM_EVENT, playQueued);
     };
-  }, [isPlaying]);
+  }, [loadTrack, playAtIndex]);
+
+  useEffect(() => {
+    if (!current || !autoplayNext || queue.length - queueIndex > 5 || searching || attempted.current.has(current.id)) return;
+    attempted.current.add(current.id);
+    const controller = new AbortController();
+    relatedRequest.current = controller;
+    const revision = startQueueSearch();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9_000)]);
+    void api.relatedTracks(current.id, current.country, signal).then(({ tracks }) => {
+      finishQueueSearch(revision, tracks.map((track) => playableTrack(track, current.country)));
+    }).catch(() => finishQueueSearch(revision, []));
+  }, [current, autoplayNext, queue, queueIndex, searching]);
+
+  useEffect(() => {
+    if (waitingNext.current && autoplayNext && repeatMode === 'off' && queue[queueIndex + 1]) {
+      playAtIndex(queueIndex + 1);
+    }
+  }, [queue, queueIndex, autoplayNext, repeatMode, playAtIndex]);
+
+  const upcomingCover = queue[queueIndex + 1]?.artwork;
+  useEffect(() => {
+    if (!upcomingCover) return;
+    const sizes = matchMedia('(min-width: 1181px)').matches ? [playerThumbnailSize, panelCoverSize] : [playerThumbnailSize];
+    for (const size of sizes) {
+      const image = new Image();
+      image.fetchPriority = 'low';
+      image.src = thumbSrc(upcomingCover, size);
+    }
+  }, [upcomingCover]);
+
+  useEffect(() => {
+    const exitBrowserFullscreen = () => { if (!document.fullscreenElement) setExpanded(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setExpanded(false); };
+    document.addEventListener('fullscreenchange', exitBrowserFullscreen);
+    window.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('fullscreenchange', exitBrowserFullscreen);
+      window.removeEventListener('keydown', escape);
+    };
+  }, []);
+
+  useEffect(() => () => floatingRef.current?.close(), []);
+
+  async function toggleMini() {
+    if (floatingRef.current) {
+      floatingRef.current.close();
+      return;
+    }
+    if (mini) {
+      setMini(false);
+      return;
+    }
+    const pip = (window as PictureInPictureWindow).documentPictureInPicture;
+    if (pip) {
+      try {
+        const floating = await pip.requestWindow({ width: 350, height: 192 });
+        floatingRef.current = floating;
+        floating.document.title = 'Discovery Music player';
+        floating.addEventListener('pagehide', () => {
+          floatingRef.current = null;
+          setFloatingWindow(null);
+        }, { once: true });
+        setFloatingWindow(floating);
+        return;
+      } catch {
+        // Keep the compact player available when the browser declines a separate window.
+      }
+    }
+    setMini(true);
+  }
+
+  async function toggleFullscreen() {
+    if (expanded) {
+      if (document.fullscreenElement === playerRef.current) await document.exitFullscreen().catch(() => undefined);
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    setMini(false);
+    await playerRef.current?.requestFullscreen?.().catch(() => undefined);
+  }
 
   // Broadcast our true play state so vinyls can spin/pause in sync.
   useEffect(() => {
@@ -200,6 +227,7 @@ export default function MusicPlayer() {
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio || !current) return;
+    waitingNext.current = false;
     if (isPlaying) {
       audio.pause();
       setProgress(audio.currentTime);
@@ -208,7 +236,13 @@ export default function MusicPlayer() {
       if (audio.ended || (audio.duration > 0 && audio.currentTime >= audio.duration)) {
         audio.currentTime = 0;
       }
-      audio.play().then(() => setIsPlaying(true)).catch(() => setError('Playback was blocked — tap play again.'));
+      const request = playRequest.current;
+      setError(null);
+      audio.play().then(() => {
+        if (request === playRequest.current) setIsPlaying(true);
+      }).catch(() => {
+        if (request === playRequest.current) setError('Playback was blocked. Tap play again.');
+      });
     }
   }
 
@@ -227,7 +261,7 @@ export default function MusicPlayer() {
         event.preventDefault();
         const step = event.key === 'ArrowLeft' ? -1 : 1;
         if (event.shiftKey) {
-          if (!event.repeat && queueRef.current.length > 1) playAtIndex(queueIndexRef.current + step);
+          if (!event.repeat) playAtIndex(readQueue().index + step);
         } else if (audio && Number.isFinite(audio.duration)) {
           const time = Math.min(audio.duration, Math.max(0, audio.currentTime + step * 5));
           audio.currentTime = time;
@@ -267,9 +301,9 @@ export default function MusicPlayer() {
   }
 
   return (
-    <div className="player">
+    <div ref={playerRef} className={`player${expanded ? ' player--expanded' : ''}${mini ? ' player--mini' : ''}`}>
       <div className="player__track">
-        <img src={thumbSrc(current.artwork, 100)} alt="" className="player__art" width={52} height={52} loading="lazy" />
+        <PlayerArtwork key={current.id} artwork={current.artwork} size={expanded ? 600 : playerThumbnailSize} className="player__art" />
         <div className="player__meta">
           <p className="player__title">{current.title}</p>
           <ArtistNames className="player__artist" name={current.artist} artistId={current.artistId} />
@@ -278,7 +312,7 @@ export default function MusicPlayer() {
 
       <div className="player__center">
         <div className="player__transport">
-          <button type="button" aria-label="Previous track" onClick={() => playAtIndex(queueIndex - 1)} disabled={queue.length < 2}>
+          <button type="button" aria-label="Previous track" onClick={() => playAtIndex(queueIndex - 1)} disabled={queueIndex === 0}>
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="M6 5h2v14H6zM19 5v14l-11-7 11-7z" fill="currentColor" /></svg>
           </button>
           <button type="button" className="player__play" aria-label={isPlaying ? 'Pause' : 'Play'} onClick={togglePlay}>
@@ -288,22 +322,15 @@ export default function MusicPlayer() {
               <svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5.5v13l11-6.5-11-6.5z" fill="currentColor" /></svg>
             )}
           </button>
-          <button type="button" aria-label="Next track" onClick={() => playAtIndex(queueIndex + 1)} disabled={queue.length < 2}>
+          <button type="button" aria-label="Next track" onClick={() => playAtIndex(queueIndex + 1)} disabled={queueIndex >= queue.length - 1}>
             <svg viewBox="0 0 24 24" width="18" height="18"><path d="M16 5h2v14h-2zM5 5v14l11-7L5 5z" fill="currentColor" /></svg>
           </button>
         </div>
 
         <div className="player__scrub">
           <span className="player__time">{formatTime(progress)}</span>
-          <div className="player__waveform">
-            <div className="player__bars" aria-hidden="true" ref={waveformRef}>
-              {Array.from({ length: BAR_COUNT }, (_, i) => (
-                <span
-                  key={i}
-                  className={i / BAR_COUNT < progress / (duration || 30) ? 'player__bar player__bar--played' : 'player__bar'}
-                />
-              ))}
-            </div>
+          <div className="player__timeline">
+            <div className="player__elapsed" style={{ width: `${Math.min(100, progress / duration * 100)}%` }} aria-hidden="true" />
             <input
               className="player__range"
               type="range"
@@ -348,7 +375,7 @@ export default function MusicPlayer() {
           aria-label={`Autoplay next ${autoplayNext ? 'on' : 'off'}`}
           aria-pressed={autoplayNext}
           title={`Autoplay next: ${autoplayNext ? 'on' : 'off'}`}
-          onClick={() => setAutoplayNext((enabled) => !enabled)}
+          onClick={() => { waitingNext.current = false; setAutoplayNext((enabled) => !enabled); }}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M4 5h10M4 9h10M4 13h6M17 12l5 4-5 4v-8z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -366,98 +393,42 @@ export default function MusicPlayer() {
           </svg>
           <span>Queue</span>
         </button>
+        <button className="player__option player__fullscreen" type="button" aria-label={expanded ? 'Exit fullscreen' : 'Enter fullscreen'}
+          title={expanded ? 'Exit fullscreen' : 'Enter fullscreen'} onClick={() => void toggleFullscreen()}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d={expanded ? 'M9 3v6H3m12-6v6h6M3 15h6v6m12-6h-6v6' : 'M3 9V3h6m6 0h6v6M3 15v6h6m12-6v6h-6'} strokeLinecap="round" />
+          </svg>
+        </button>
+        {!expanded && <button type="button" className="player__option player__mini" aria-label={mini || floatingWindow ? 'Restore player' : 'Open miniplayer'}
+          title={mini || floatingWindow ? 'Restore player' : 'Open miniplayer'} aria-pressed={mini || Boolean(floatingWindow)} onClick={() => void toggleMini()}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="6" height="5" rx="1" />
+          </svg>
+        </button>}
       </div>
-
-      <style>{`
-        .player {
-          position: fixed;
-          left: var(--sidebar-w);
-          right: 0;
-          bottom: 0;
-          height: var(--player-h);
-          background: var(--ink-soft);
-          border-top: none;
-          box-shadow: 0 -8px 24px -16px rgba(23, 21, 29, 0.18);
-          display: grid;
-          grid-template-columns: 240px minmax(280px, 1fr) auto auto;
-          align-items: center;
-          gap: 20px;
-          padding: 0 24px;
-          z-index: 40;
-        }
-        .player--idle {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--ash);
-          font-size: 0.85rem;
-          text-align: center;
-          padding: 0 24px;
-        }
-        .player__track { display: flex; align-items: center; gap: 12px; min-width: 0; }
-        .player__art { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; flex: none; }
-        .player__meta { min-width: 0; }
-        .player__title { font-size: 0.9rem; font-weight: 600; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .player__artist { margin-top: 2px; font-size: 0.78rem; color: var(--ash); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .player__artist { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .player__artist a:hover { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
-        .player__center { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
-        .player__transport { display: flex; align-items: center; gap: 14px; }
-        .player__transport button { color: var(--ash); display: grid; place-items: center; }
-        .player__transport button:hover:not(:disabled) { color: var(--paper); }
-        .player__transport button:disabled { opacity: 0.35; cursor: default; }
-        .player__play { width: 36px; height: 36px; border-radius: 999px; background: var(--amber); color: var(--ink) !important; }
-        .player__play:hover { background: var(--violet); }
-        .player__scrub { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 480px; }
-        .player__time { font-family: var(--font-mono); font-size: 0.7rem; color: var(--ash-dim); width: 32px; flex: none; }
-        .player__time:last-child { text-align: right; }
-        .player__waveform { position: relative; flex: 1; min-width: 0; height: 30px; }
-        .player__bars { display: flex; align-items: center; height: 100%; gap: 2px; }
-        .player__bar {
-          flex: 1; min-width: 0; height: var(--wave-height, 4px); border-radius: 2px;
-          background: var(--line); transition: height 0.05s linear;
-        }
-        .player__bar--played { background: var(--amber); }
-        .player__range {
-          position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
-          appearance: none; background: transparent; cursor: pointer;
-        }
-        .player__range::-webkit-slider-runnable-track { background: transparent; }
-        .player__range::-moz-range-track { background: transparent; }
-        .player__range::-webkit-slider-thumb {
-          appearance: none; width: 12px; height: 12px; border-radius: 50%;
-          background: var(--amber); border: 2px solid var(--ink-soft);
-        }
-        .player__range::-moz-range-thumb {
-          width: 8px; height: 8px; border-radius: 50%;
-          background: var(--amber); border: 2px solid var(--ink-soft);
-        }
-        .player__error { font-size: 0.72rem; color: var(--danger); }
-        .player__volume { display: flex; align-items: center; gap: 8px; color: var(--ash); justify-self: end; }
-        .player__volume input { accent-color: var(--amber); width: 90px; }
-        .player__options { display: flex; align-items: center; justify-self: end; gap: 10px; }
-        .player__option { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 30px; height: 34px; color: var(--ash); border-radius: var(--radius-s); }
-        .player__option:hover, .player__option[aria-pressed='true'] { color: var(--amber); }
-        .player__repeat-one { position: absolute; font-size: 0.58rem; font-weight: 700; right: 1px; bottom: 2px; }
-        .player__queue-button span { font-size: 0.75rem; }
-        @media (max-width: 1180px) {
-          .player { grid-template-columns: 190px minmax(250px, 1fr) auto; gap: 12px; padding: 0 16px; }
-          .player__volume { display: none; }
-          .player__options { gap: 6px; }
-        }
-        @media (max-width: 900px) {
-          .player { left: 0; grid-template-columns: 1fr auto; grid-template-areas: 'track options' 'center center'; grid-auto-rows: auto; height: auto; min-height: var(--player-h); padding: 10px 16px; gap: 8px 12px; }
-          .player__track { grid-area: track; }
-          .player__center { grid-area: center; }
-          .player__options { grid-area: options; }
-          .player__queue-button span { display: none; }
-          /* iOS Safari ignores JS volume changes on <audio> entirely (a
-             platform policy, not a bug here) — a slider that visibly does
-             nothing is worse than no slider, and dropping this row also
-             keeps the mobile player from growing even taller. */
-          .player__volume { display: none; }
-        }
-      `}</style>
+      {floatingWindow && createPortal(
+        <div className="mini-window">
+          <style>{`
+            body { margin: 0; background: #f5f4f7; }
+            .mini-window { box-sizing: border-box; display: grid; gap: 12px; padding: 14px; color: #17151d; font: 15px system-ui, sans-serif; }
+            .mini-window strong, .mini-window small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+            .mini-window small { color: #57535f; }
+            .mini-window nav { display: flex; gap: 8px; align-items: center; }
+            .mini-window button { padding: 6px 8px; border-radius: 9px; border: 1px solid #d5d3db; background: white; color: #17151d; cursor: pointer; }
+            .mini-window input { width: 100%; accent-color: #08766f; }
+          `}</style>
+          <strong>{current.title}</strong>
+          <small>{current.artist}</small>
+          <nav aria-label="Miniplayer controls">
+            <button type="button" disabled={queueIndex === 0} onClick={() => playAtIndex(queueIndex - 1)}>Previous</button>
+            <button type="button" onClick={togglePlay}>{isPlaying ? 'Pause' : 'Play'}</button>
+            <button type="button" disabled={queueIndex >= queue.length - 1} onClick={() => playAtIndex(queueIndex + 1)}>Next</button>
+            <button type="button" onClick={() => floatingWindow.close()}>Close</button>
+          </nav>
+          <input aria-label="Seek in miniplayer" type="range" min={0} max={duration} step={0.1} value={progress} onChange={seek} />
+        </div>,
+        floatingWindow.document.body,
+      )}
     </div>
   );
 }

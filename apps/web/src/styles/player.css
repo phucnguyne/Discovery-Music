@@ -1,0 +1,113 @@
+.player {
+  position: fixed;
+  left: var(--shell-gap);
+  right: var(--shell-gap);
+  bottom: var(--shell-gap);
+  height: var(--player-h);
+  background: var(--ink-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  box-shadow: 0 -8px 24px -16px rgba(23, 21, 29, 0.18);
+  display: grid;
+  grid-template-columns: minmax(160px, 240px) minmax(220px, 1fr) auto auto;
+  align-items: center;
+  gap: 20px;
+  padding: 0 24px;
+  z-index: 40;
+}
+.player--idle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ash);
+  font-size: 0.85rem;
+  text-align: center;
+  padding: 0 24px;
+}
+.player__track { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.player__art { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; flex: none; }
+.player__meta { min-width: 0; }
+.player__title { font-size: 0.9rem; font-weight: 600; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player__artist { margin-top: 2px; font-size: 0.78rem; color: var(--ash); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player__artist { display: block; width: fit-content; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player__artist a:hover { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
+.player__center { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
+.player__transport { display: flex; align-items: center; gap: 14px; }
+.player__transport button { color: var(--ash); display: grid; place-items: center; }
+.player__transport button:hover:not(:disabled) { color: var(--paper); }
+.player__transport button:disabled { opacity: 0.35; cursor: default; }
+.player__play { width: 36px; height: 36px; border-radius: 999px; background: var(--amber); color: var(--ink) !important; }
+.player__play:hover { background: var(--violet); }
+.player__scrub { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 480px; }
+.player__time { font-family: var(--font-mono); font-size: 0.7rem; color: var(--ash-dim); width: 32px; flex: none; }
+.player__time:last-child { text-align: right; }
+.player__timeline {
+  position: relative; height: 5px; flex: 1; background: var(--line); border-radius: 999px;
+}
+.player__elapsed { height: 100%; border-radius: inherit; background: var(--amber); }
+.player__range {
+  position: absolute; top: 50%; left: 0; width: 100%; height: 24px; margin: 0;
+  transform: translateY(-50%); appearance: none; background: transparent; cursor: pointer;
+}
+.player__range::-webkit-slider-thumb { appearance: none; width: 1px; height: 22px; background: transparent; }
+.player__range::-moz-range-thumb { width: 1px; height: 22px; background: transparent; border: 0; }
+.player__range::-moz-range-track { background: transparent; }
+.player__error { font-size: 0.72rem; color: var(--danger); }
+.player__volume { display: flex; align-items: center; gap: 8px; color: var(--ash); justify-self: end; }
+.player__volume input { accent-color: var(--amber); width: 90px; }
+.player__options { display: flex; align-items: center; justify-self: end; gap: 10px; }
+.player__option { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 30px; height: 34px; color: var(--ash); border-radius: var(--radius-s); }
+.player__option:hover, .player__option[aria-pressed='true'] { color: var(--amber); }
+.player__repeat-one { position: absolute; font-size: 0.58rem; font-weight: 700; right: 1px; bottom: 2px; }
+.player__queue-button span { font-size: 0.75rem; }
+@media (max-width: 1180px) {
+  .player { grid-template-columns: 190px minmax(250px, 1fr) auto; gap: 12px; padding: 0 16px; }
+  .player__volume { display: none; }
+  .player__options { gap: 6px; }
+}
+@media (max-width: 900px) {
+  .player { grid-template-columns: 1fr auto; grid-template-areas: 'track options' 'center center'; grid-auto-rows: auto; height: auto; min-height: var(--player-h); padding: 10px 16px; gap: 8px 12px; }
+  .player__track { grid-area: track; }
+  .player__center { grid-area: center; }
+  .player__options { grid-area: options; }
+  .player__queue-button span { display: none; }
+  /* iOS Safari ignores JS volume changes on <audio> entirely (a
+     platform policy, not a bug here) — a slider that visibly does
+     nothing is worse than no slider, and dropping this row also
+     keeps the mobile player from growing even taller. */
+  .player__volume { display: none; }
+}
+
+.player--mini {
+  left: auto; width: min(430px, calc(100% - 2 * var(--shell-gap)));
+  grid-template-columns: 1fr auto; grid-template-areas: "track options" "center center";
+  padding: 12px 16px; gap: 10px; height: auto; min-height: 0;
+}
+.player--mini .player__track { grid-area: track; }
+.player--mini .player__center { grid-area: center; }
+.player--mini .player__options { grid-area: options; }
+.player--mini .player__volume, .player--mini .player__option:not(.player__mini, .player__fullscreen) { display: none; }
+.player--expanded, .player:fullscreen {
+  inset: 0; z-index: 100; width: 100%; height: 100%; border-radius: 0;
+  display: flex; flex-direction: column; justify-content: center; gap: 24px; padding: 24px;
+}
+.player--expanded .player__track { flex-direction: column; text-align: center; width: 100%; }
+.player--expanded .player__art { width: min(52vw, 38dvh, 340px); height: auto; aspect-ratio: 1; border-radius: var(--radius-l); }
+.player--expanded .player__meta { max-width: 100%; }
+.player--expanded .player__title { font: 600 clamp(1.2rem, 4vw, 2rem) var(--font-display); }
+.player--expanded .player__artist { margin: 4px auto; }
+.player--expanded .player__center { width: min(100%, 520px); gap: 14px; }
+.player--expanded .player__scrub { width: 100%; }
+.player--expanded .player__queue-button { display: none; }
+@media (max-width: 360px) {
+  .player__options { gap: 1px; }
+  .player__option { min-width: 27px; }
+}
+
+.player-artwork { position: relative; overflow: hidden; display: grid; place-items: center; background: var(--ink-raised); }
+.player-artwork__placeholder { color: var(--ash); font-size: 1.15rem; }
+.player-artwork > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.player-artwork > img[data-loaded="true"] { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .player-artwork > img { transition: opacity .16s ease; }
+}
