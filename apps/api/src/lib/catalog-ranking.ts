@@ -55,28 +55,43 @@ function catalogArtistSongs(id: string, country: string) {
   return cachedCatalogSnapshot(`artist-songs:${country}:${id}`, CACHE_TTL_MS.artist, () => lookupArtistSongs(id, country));
 }
 
-export async function relatedCatalogTracks(seed: Track, country = 'us') {
+interface QueueRefill {
+  excludedIds: ReadonlySet<string>;
+  query?: string;
+}
+
+export async function relatedCatalogTracks(seed: Track, country = 'us', refill?: QueueRefill) {
   const genre = seed.genre;
-  const [artist, similarGenre] = await Promise.all([
+  const genreLimit = refill ? 150 : 30;
+  const genreCacheKey = refill ? 'queue-genre' : 'radio-genre';
+  const query = refill?.query;
+  const [artist, similarGenre, searchMatches] = await Promise.all([
     seed.artistId ? catalogArtistSongs(seed.artistId, country) : [],
-    genre ? cachedCatalogSnapshot(`radio-genre:${country}:${genre}`, CACHE_TTL_MS.charts,
-      () => searchTracks(genre, 30, country)) : [],
+    genre ? cachedCatalogSnapshot(`${genreCacheKey}:${country}:${genre}`, CACHE_TTL_MS.charts,
+      () => searchTracks(genre, genreLimit, country)) : [],
+    query ? cachedSource(`queue-search:${country}:${query}`, CACHE_TTL_MS.search,
+      () => searchTracks(query, 50, country)) : [],
   ]);
-  if (!artist && !similarGenre) return null;
+  if (!refill && !artist && !similarGenre) return null;
 
   const genreKey = genre ? genreSlugForName(genre) : null;
   const genreMatches = (track: Track) => genreKey !== null && track.genre && genreSlugForName(track.genre) === genreKey;
-  const byArtist = (artist ?? []).filter((track) => track.artistId === seed.artistId);
+  const isAvailable = (track: Track) => track.id !== seed.id && track.previewUrl && !refill?.excludedIds.has(track.id);
+  const byArtist = (artist ?? []).filter((track) => track.artistId === seed.artistId && (!refill || isAvailable(track)));
   const sameAlbum = byArtist.filter((track) => seed.albumId ? track.albumId === seed.albumId : seed.albumTitle && track.albumTitle === seed.albumTitle);
+  const byGenre = (similarGenre ?? []).filter(genreMatches);
   const candidates = [
+    ...(searchMatches ?? []),
     ...sameAlbum.slice(0, 4), ...byArtist.filter(genreMatches).slice(0, 6),
-    ...(similarGenre ?? []).filter(genreMatches), ...byArtist, ...(similarGenre ?? []),
+    ...byGenre, ...byArtist, ...(refill ? [] : similarGenre ?? []),
   ];
   const unique = new Map<string, Track>();
   for (const track of candidates) {
-    if (track.id !== seed.id && track.previewUrl && !unique.has(track.id)) unique.set(track.id, track);
+    if (isAvailable(track) && !unique.has(track.id)) unique.set(track.id, track);
   }
-  return { tracks: [...unique.values()].slice(0, 30), complete: Boolean(artist && similarGenre) };
+  const complete = artist !== null && similarGenre !== null && searchMatches !== null;
+  if (refill && unique.size === 0 && !complete) return null;
+  return { tracks: [...unique.values()].slice(0, refill ? 8 : 30), complete };
 }
 
 export function favoriteChart() {

@@ -9,6 +9,7 @@ import CatalogRetry from '../../components/CatalogRetry.astro';
 import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { formatDuration, releaseYear } from '../../lib/format';
+import { catalogReturn, isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
@@ -20,7 +21,7 @@ const country = readStorefront(Astro.url.searchParams.get('country'));
 let track: Track | null = null;
 let unavailable = false;
 
-if (id) {
+if (isCatalogId(id)) {
   try {
     track = await api.track(id, country);
   } catch (error) {
@@ -36,13 +37,17 @@ if (track) {
 }
 
 const title = track?.title ?? (unavailable ? 'Track temporarily unavailable' : 'Track not found');
-const albumHref = track?.albumId ? withStorefront(`/album/${encodeURIComponent(track.albumId)}`, country) : undefined;
-if (albumHref && Astro.url.searchParams.get('open') === 'album') return Astro.redirect(albumHref);
+const back = catalogReturn(Astro.url);
+const albumDestination = isCatalogId(track?.albumId) ? withStorefront(`/album/${track.albumId}`, country) : undefined;
+if (albumDestination && Astro.url.searchParams.get('open') === 'album') {
+  return Astro.redirect(withCatalogReturn(albumDestination, back.href));
+}
+const albumHref = albumDestination && withCatalogReturn(albumDestination, Astro.url);
 const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durationMs && formatDuration(track.durationMs)].filter(Boolean) : [];
 ---
 
 <Layout title={title} description={track ? `${track.title} by ${track.artistName} on Discovery Music.` : undefined} noindex={!track}>
-  <TopBar eyebrow="Track" title={title} backHref={albumHref ?? '/'} backLabel={albumHref ? 'album' : 'home'} />
+  <TopBar eyebrow="Track" title={title} backHref={back.href} backLabel={back.label} />
 
   {track ? (
     <section class="track-detail">
@@ -67,7 +72,7 @@ const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durati
       {track.albumTitle && <div><dt>Album</dt><dd>{albumHref ? <a href={albumHref}>{track.albumTitle}</a> : track.albumTitle}</dd></div>}
       {track.releaseDate && <div><dt>Release year</dt><dd>{releaseYear(track.releaseDate)}</dd></div>}
     </dl>
-    <a class="pill" href={withStorefront(`/radio/${encodeURIComponent(track.id)}`, country)}>Go to song radio →</a>
+    <a class="pill" href={withCatalogReturn(withStorefront(`/radio/${encodeURIComponent(track.id)}`, country), Astro.url)}>Go to song radio →</a>
   </section>}
 </Layout>
 

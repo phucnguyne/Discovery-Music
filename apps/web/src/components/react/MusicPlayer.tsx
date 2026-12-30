@@ -6,6 +6,7 @@ import { ignoresShortcut } from '../../lib/keyboard';
 import { thumbSrc } from '../../lib/format';
 import PlayerArtwork, { panelCoverSize, playerThumbnailSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
+import MiniPlayer from './MiniPlayer';
 import { finishQueueSearch, playableTrack, readInitialQueue, readQueue, replaceQueue, selectQueuedTrack, startQueueSearch, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
 import '../../styles/player.css';
 
@@ -31,11 +32,11 @@ export default function MusicPlayer() {
   const [error, setError] = useState<string | null>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [autoplayNext, setAutoplayNext] = useState(true);
+  const [awaitingNext, setAwaitingNext] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playRequest = useRef(0);
   const playerRef = useRef<HTMLDivElement>(null);
-  const waitingNext = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [mini, setMini] = useState(false);
   const [floatingWindow, setFloatingWindow] = useState<Window | null>(null);
@@ -58,7 +59,7 @@ export default function MusicPlayer() {
       else if (mode === 'list') playAtIndex((index + 1) % tracks.length);
       else if (autoplayNextRef.current && tracks[index + 1]) playAtIndex(index + 1);
       else {
-        waitingNext.current = autoplayNextRef.current;
+        setAwaitingNext(autoplayNextRef.current);
         setIsPlaying(false);
       }
     };
@@ -91,7 +92,7 @@ export default function MusicPlayer() {
   useEffect(() => { autoplayNextRef.current = autoplayNext; }, [autoplayNext]);
 
   const loadTrack = useCallback((track: PlayTrackDetail) => {
-    waitingNext.current = false;
+    setAwaitingNext(false);
     setError(null);
     setCurrent(track);
     setIsPlaying(false);
@@ -132,23 +133,28 @@ export default function MusicPlayer() {
     };
   }, [loadTrack, playAtIndex]);
 
+  const hasNext = queueIndex + 1 < queue.length;
   useEffect(() => {
-    if (!current || !autoplayNext || queue.length - queueIndex > 5 || searching || attempted.current.has(current.id)) return;
-    attempted.current.add(current.id);
+    if (!current || !autoplayNext || repeatMode !== 'off' || searching || queue.length - queueIndex > 5) return;
+    if (awaitingNext && hasNext) return;
+    // When the last preview ends, try again even if the prefetch returned no usable tracks.
+    const attempt = `${queueIndex}:${current.id}:${awaitingNext ? 'ended' : 'prefetch'}`;
+    if (attempted.current.has(attempt)) return;
+    attempted.current.add(attempt);
     const controller = new AbortController();
     relatedRequest.current = controller;
-    const revision = startQueueSearch();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9_000)]);
-    void api.relatedTracks(current.id, current.country, signal).then(({ tracks }) => {
+    const { revision, excludedIds, query } = startQueueSearch();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+    void api.queueRecommendations(current.id, current.country, { excludedIds, query }, signal).then(({ tracks }) => {
       finishQueueSearch(revision, tracks.map((track) => playableTrack(track, current.country)));
     }).catch(() => finishQueueSearch(revision, []));
-  }, [current, autoplayNext, queue, queueIndex, searching]);
+  }, [current, autoplayNext, repeatMode, queue.length, queueIndex, searching, awaitingNext, hasNext]);
 
   useEffect(() => {
-    if (waitingNext.current && autoplayNext && repeatMode === 'off' && queue[queueIndex + 1]) {
+    if (awaitingNext && autoplayNext && repeatMode === 'off' && hasNext) {
       playAtIndex(queueIndex + 1);
     }
-  }, [queue, queueIndex, autoplayNext, repeatMode, playAtIndex]);
+  }, [awaitingNext, hasNext, queueIndex, autoplayNext, repeatMode, playAtIndex]);
 
   const upcomingCover = queue[queueIndex + 1]?.artwork;
   useEffect(() => {
@@ -186,9 +192,10 @@ export default function MusicPlayer() {
     const pip = (window as PictureInPictureWindow).documentPictureInPicture;
     if (pip) {
       try {
-        const floating = await pip.requestWindow({ width: 350, height: 192 });
+        const floating = await pip.requestWindow({ width: 338, height: 110 });
         floatingRef.current = floating;
         floating.document.title = 'Discovery Music player';
+        floating.document.body.style.cssText = 'margin:0;background:#26242d';
         floating.addEventListener('pagehide', () => {
           floatingRef.current = null;
           setFloatingWindow(null);
@@ -227,7 +234,7 @@ export default function MusicPlayer() {
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio || !current) return;
-    waitingNext.current = false;
+    setAwaitingNext(false);
     if (isPlaying) {
       audio.pause();
       setProgress(audio.currentTime);
@@ -300,8 +307,26 @@ export default function MusicPlayer() {
     );
   }
 
+  const miniControls = {
+    track: current, isPlaying, progress, duration,
+    hasPrevious: queueIndex > 0,
+    hasNext: queueIndex < queue.length - 1,
+    onToggle: togglePlay,
+    onPrevious: () => playAtIndex(queueIndex - 1),
+    onNext: () => playAtIndex(queueIndex + 1),
+    onSeek: seek,
+  };
+
+  if (mini) {
+    return (
+      <div className="player player--mini">
+        <MiniPlayer {...miniControls} closeLabel="Restore player" onClose={() => setMini(false)} />
+      </div>
+    );
+  }
+
   return (
-    <div ref={playerRef} className={`player${expanded ? ' player--expanded' : ''}${mini ? ' player--mini' : ''}`}>
+    <div ref={playerRef} className={`player${expanded ? ' player--expanded' : ''}`}>
       <div className="player__track">
         <PlayerArtwork key={current.id} artwork={current.artwork} size={expanded ? 600 : playerThumbnailSize} className="player__art" />
         <div className="player__meta">
@@ -375,7 +400,7 @@ export default function MusicPlayer() {
           aria-label={`Autoplay next ${autoplayNext ? 'on' : 'off'}`}
           aria-pressed={autoplayNext}
           title={`Autoplay next: ${autoplayNext ? 'on' : 'off'}`}
-          onClick={() => { waitingNext.current = false; setAutoplayNext((enabled) => !enabled); }}
+          onClick={() => { setAwaitingNext(false); setAutoplayNext((enabled) => !enabled); }}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M4 5h10M4 9h10M4 13h6M17 12l5 4-5 4v-8z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -407,26 +432,7 @@ export default function MusicPlayer() {
         </button>}
       </div>
       {floatingWindow && createPortal(
-        <div className="mini-window">
-          <style>{`
-            body { margin: 0; background: #f5f4f7; }
-            .mini-window { box-sizing: border-box; display: grid; gap: 12px; padding: 14px; color: #17151d; font: 15px system-ui, sans-serif; }
-            .mini-window strong, .mini-window small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-            .mini-window small { color: #57535f; }
-            .mini-window nav { display: flex; gap: 8px; align-items: center; }
-            .mini-window button { padding: 6px 8px; border-radius: 9px; border: 1px solid #d5d3db; background: white; color: #17151d; cursor: pointer; }
-            .mini-window input { width: 100%; accent-color: #08766f; }
-          `}</style>
-          <strong>{current.title}</strong>
-          <small>{current.artist}</small>
-          <nav aria-label="Miniplayer controls">
-            <button type="button" disabled={queueIndex === 0} onClick={() => playAtIndex(queueIndex - 1)}>Previous</button>
-            <button type="button" onClick={togglePlay}>{isPlaying ? 'Pause' : 'Play'}</button>
-            <button type="button" disabled={queueIndex >= queue.length - 1} onClick={() => playAtIndex(queueIndex + 1)}>Next</button>
-            <button type="button" onClick={() => floatingWindow.close()}>Close</button>
-          </nav>
-          <input aria-label="Seek in miniplayer" type="range" min={0} max={duration} step={0.1} value={progress} onChange={seek} />
-        </div>,
+        <MiniPlayer {...miniControls} closeLabel="Close miniplayer" onClose={() => floatingWindow.close()} />,
         floatingWindow.document.body,
       )}
     </div>

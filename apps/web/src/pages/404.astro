@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import TopBar from '../components/TopBar.astro';
+
+Astro.response.status = 404;
+---
+
+<Layout title="Page not found" noindex>
+  <TopBar title="Page not found" backHref="/" backLabel="home" />
+  <section class="empty-state missing-page">
+    <p>This link is no longer available. Search for a song, artist or album.</p>
+    <a class="pill" href="/search">Search the catalog</a>
+  </section>
+</Layout>
+
+<style>
+  .missing-page { display: grid; justify-items: start; gap: 14px; }
+</style>

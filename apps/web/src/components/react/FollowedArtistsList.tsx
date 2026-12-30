@@ -1,3 +1,5 @@
+import { artistHref } from '../../lib/artist-display';
+import { withCatalogReturn } from '../../lib/catalog-navigation';
 import { useEffect, useState } from 'react';
 import { MusicApiError } from '@music/api-client';
 import type { FollowedArtist } from '@music/types';
@@ -49,11 +51,11 @@ export default function FollowedArtistsList() {
     <div className="followed-artists">
       {artists.map((artist) => (
         <article className="followed-artists__card" key={artist.id}>
-          <a className="followed-artists__avatar" href={`/artist/${encodeURIComponent(artist.id)}`} aria-label={`View ${artist.name}`}>
+          <a className="followed-artists__avatar" href={withCatalogReturn(artistHref(artist.name, artist.id), '/following')} aria-label={`View ${artist.name}`}>
             {artist.name.slice(0, 1).toUpperCase()}
           </a>
           <div className="followed-artists__info">
-            <a className="followed-artists__name" href={`/artist/${encodeURIComponent(artist.id)}`}>{artist.name}</a>
+            <a className="followed-artists__name" href={withCatalogReturn(artistHref(artist.name, artist.id), '/following')}>{artist.name}</a>
             <p>{artist.genre ?? 'Artist'}</p>
           </div>
           <button type="button" onClick={() => void unfollow(artist)}>Following</button>

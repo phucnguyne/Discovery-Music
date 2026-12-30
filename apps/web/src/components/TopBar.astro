@@ -10,6 +10,7 @@ interface Props {
   divider?: boolean;
 }
 const { eyebrow, title, backHref, backLabel, divider = false } = Astro.props;
+const backText = backLabel ? `Back to ${backLabel}` : 'Back';
 ---
 
 <header class:list={['topbar', { 'topbar--divided': divider }]}>
@@ -18,10 +19,11 @@ const { eyebrow, title, backHref, backLabel, divider = false } = Astro.props;
       (eyebrow || backHref) && (
         <div class="topbar__eyebrow-row">
           {backHref && (
-            <a class="topbar__back" href={backHref} aria-label={`Back to ${backLabel ?? 'previous page'}`}>
+            <a class="topbar__back" href={backHref}>
               <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
                 <path d="M19 12H5m0 0 7 7m-7-7 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
+              <span>{backText}</span>
             </a>
           )}
           {eyebrow && <span class="topbar__eyebrow">{eyebrow}</span>}
@@ -56,7 +58,8 @@ const { eyebrow, title, backHref, backLabel, divider = false } = Astro.props;
   .topbar__eyebrow-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 7px 10px;
     min-height: 18px;
     margin-bottom: 8px;
   }
@@ -70,19 +73,24 @@ const { eyebrow, title, backHref, backLabel, divider = false } = Astro.props;
   }
 
   .topbar__back {
-    display: inline-grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    margin-left: -5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 3px 10px 3px 8px;
+    border: 1px solid var(--line);
     border-radius: 999px;
-    color: var(--ash);
-    transition: color 0.15s ease, background 0.15s ease;
-  }
-
-  .topbar__back:hover {
     color: var(--paper);
     background: var(--ink-raised);
+    font-size: .78rem;
+    font-weight: 650;
+    line-height: 1.2;
+  }
+
+  .topbar__back svg { flex: none; color: var(--amber); }
+  .topbar__back:hover {
+    color: var(--amber);
+    border-color: var(--amber);
   }
 
   .topbar__title {

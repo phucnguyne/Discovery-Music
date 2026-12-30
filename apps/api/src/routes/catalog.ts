@@ -1,5 +1,6 @@
 // apps/api/src/routes/catalog.ts
 import { Hono, type Context } from 'hono';
+import { z } from 'zod';
 import { GENRES } from '@music/types';
 import type { Album, ApiResult, Artist, Track } from '@music/types';
 import {
@@ -15,7 +16,7 @@ import {
   storefrontQuerySchema,
   musicChartQuerySchema,
 } from '@music/validation';
-import { CACHE_TTL_MS, catalogCacheDirectives, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
+import { CACHE_TTL_MS, catalogCacheDirectives, MAX_QUEUE_EXCLUSIONS, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
 import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, relatedCatalogTracks, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cachedCatalogSnapshot, cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
 import { settleCatalogSections } from '../lib/catalog-sections.js';
@@ -218,19 +219,31 @@ catalog.get('/tracks/:id', async (c) => {
   return c.json(ok(track));
 });
 
-catalog.get('/tracks/:id/related', async (c) => {
+const queueRefillSchema = z.object({
+  excludedIds: z.array(trackIdSchema.shape.id).max(MAX_QUEUE_EXCLUSIONS),
+  query: searchQuerySchema.shape.q.optional(),
+});
+
+catalog.on(['GET', 'POST'], '/tracks/:id/related', async (c) => {
   const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
   const country = storefrontQuerySchema.safeParse(c.req.query('country'));
   if (!parsed.success || !country.success) return c.json(fail('invalid song or storefront'), 400);
+  let refill;
+  if (c.req.method === 'POST') {
+    c.header('Cache-Control', 'no-store');
+    const body = queueRefillSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json(fail('invalid queue refill request'), 400);
+    refill = { excludedIds: new Set(body.data.excludedIds), query: body.data.query && normalizeSearch(body.data.query) };
+  }
   const { id } = parsed.data;
   const tracks = await cachedSource(`track:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id], country.data));
   if (!tracks) return catalogUnavailable(c);
   const seed = tracks.find((track) => track.id === id);
   if (!seed) return c.json(fail('track not found'), 404);
 
-  const related = await relatedCatalogTracks(seed, country.data);
+  const related = await relatedCatalogTracks(seed, country.data, refill);
   if (!related) return catalogUnavailable(c);
-  if (related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
+  if (!refill && related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
   else c.header('Cache-Control', 'no-store');
   return c.json(ok({ seed, tracks: related.tracks }));
 });
@@ -407,7 +420,8 @@ catalog.get('/albums/:id', async (c) => {
   if (!country.success) return c.json(fail('invalid country code'), 400);
   const result = await cachedSource(`album:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupAlbum(id, 200, country.data));
 
-  if (!result) return c.json(fail('album not found'), 404);
+  if (result === null) return catalogUnavailable(c);
+  if (result === undefined) return c.json(fail('album not found'), 404);
   setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-albums', `album-${id}`]);
   return c.json(ok(result));
 });

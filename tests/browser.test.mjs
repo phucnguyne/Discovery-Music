@@ -249,6 +249,137 @@ test('uploads an avatar and removes a song from personal listening history', asy
   await page.getByText(/Nothing played yet/).waitFor();
 });
 
+test('returns from albums to their originating catalog view', async (t) => {
+  const page = await openPage(t);
+  const address = (path) => {
+    const url = new URL(path, web);
+    url.searchParams.sort();
+    return url.href;
+  };
+  const sources = [
+    ['/', 'Fixture Album', 'Back to home'],
+    ['/charts?view=albums&country=vn', 'Fixture Collection', 'Back to charts'],
+    ['/genre/pop', 'Fixture Album', 'Back to genre'],
+    ['/search?q=fixture', 'Fixture Album', 'Back to search'],
+  ];
+  for (const [source, name, back] of sources) {
+    assert.equal((await page.goto(web + source)).status(), 200);
+    await page.getByRole('link', { name, exact: true }).first().click();
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+    const link = page.getByRole('link', { name: back, exact: true });
+    assert.equal(address(await link.getAttribute('href')), address(source));
+    await link.click();
+    await page.waitForURL((url) => address(url) === address(source));
+  }
+
+  await page.goto(web + '/search?q=fixture');
+  await page.locator('.artist-chip').filter({ hasText: 'Sơn Tùng Fixture' }).click();
+  await page.getByLabel('Sort tracks').selectOption('recent');
+  await page.waitForURL((url) => url.pathname === '/artist/501' && url.searchParams.get('sort') === 'recent');
+  await page.getByRole('link', { name: 'Fixture Album', exact: true }).first().click();
+  await page.getByRole('heading', { name: 'Fixture Album' }).waitFor();
+  await page.getByRole('link', { name: 'Fixture Song 1', exact: true }).first().click();
+  await page.getByRole('link', { name: 'Back to album' }).click();
+  await page.getByRole('link', { name: 'Back to artist' }).click();
+  await page.waitForURL((url) => url.pathname === '/artist/501' && url.searchParams.get('sort') === 'recent');
+  await page.getByRole('link', { name: 'Back to search' }).click();
+  await page.waitForURL(web + '/search?q=fixture');
+});
+
+test('shows a useful 404 with safe return links for unavailable routes', async (t) => {
+  const page = await openPage(t);
+  for (const [location, heading] of [
+    ['/missing-path', 'Page not found'],
+    ['/album/888', 'Album not found'],
+    ['/artist/888', 'Artist not found'],
+    ['/track/888', 'Track not found'],
+    ['/radio/888', 'Song radio'],
+    ['/genre/missing-genre', 'Genre not found'],
+    ['/playlists/invalid-id', 'Playlist not found'],
+  ]) {
+    const response = await page.goto(web + location);
+    assert.equal(response.status(), 404, location);
+    assert.equal(new URL(page.url()).pathname, location);
+    await page.getByRole('heading', { name: heading, exact: true }).waitFor();
+    const back = await page.locator('.topbar__back').getAttribute('href');
+    assert.equal((await page.request.get(new URL(back, web).href)).status(), 200, back);
+  }
+
+  await page.goto(web + '/album/601?back=%2F%2Fexample.test%2Foutside');
+  assert.equal(await page.getByRole('link', { name: 'Back to home' }).getAttribute('href'), '/');
+  await page.goto(web + '/album/601?from=search&q=fixture');
+  assert.equal(await page.getByRole('link', { name: 'Back to search' }).getAttribute('href'), '/search?q=fixture');
+});
+
+test('refills an exhausted queue after failed prefetches and automatically plays the next preview', async (t) => {
+  const page = await openPage(t);
+  await page.addInitScript(() => {
+    const NativeAudio = window.Audio;
+    window.Audio = function (...args) {
+      const audio = new NativeAudio(...args);
+      window.queueTestAudio = audio;
+      return audio;
+    };
+  });
+  let startingTracks;
+  await page.route('**/catalog/search/suggestions?*', async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    startingTracks = payload.data.tracks.slice(0, 2);
+    await route.fulfill({ response, json: { ...payload, data: { ...payload.data, tracks: startingTracks } } });
+  });
+  const terminal = Promise.withResolvers();
+  t.after(terminal.resolve);
+  let lastTrackRequests = 0;
+  await page.route('**/catalog/tracks/1000/related', (route) => route.fulfill({
+    json: { ok: true, data: { tracks: startingTracks } },
+    headers: { 'Access-Control-Allow-Origin': web },
+  }));
+  await page.route('**/catalog/tracks/1001/related', async (route) => {
+    if (++lastTrackRequests === 1) {
+      await route.fulfill({ status: 503, json: { ok: false, error: 'Temporary fixture failure' },
+        headers: { 'Access-Control-Allow-Origin': web } });
+      return;
+    }
+    await terminal.promise;
+    await route.continue();
+  });
+
+  async function finishPreview() {
+    await page.waitForFunction(() => !window.queueTestAudio?.paused && Number.isFinite(window.queueTestAudio?.duration));
+    await page.evaluate(() => { window.queueTestAudio.playbackRate = 16; });
+  }
+  await page.goto(`${web}/search`);
+  await page.getByRole('combobox', { name: 'Search songs and artists' }).fill('fixture');
+  const player = page.locator('.player');
+  const firstPrefetch = page.waitForResponse(`${api}/catalog/tracks/1000/related`);
+  await page.getByRole('option', { name: /Play preview: Fixture Song 1 by/ }).click();
+  assert.equal((await firstPrefetch).status(), 200);
+  await player.getByRole('button', { name: 'Open queue' }).click();
+  const queue = page.getByRole('dialog', { name: 'Queue' });
+  assert.equal(await queue.locator('.queue-row').count(), 1);
+
+  const [failedPrefetch] = await Promise.all([
+    page.waitForResponse(`${api}/catalog/tracks/1001/related`), finishPreview(),
+  ]);
+  await player.getByText('Fixture Song 2', { exact: true }).waitFor();
+  assert.equal(failedPrefetch.status(), 503);
+  await queue.getByText('No tracks queued.').waitFor();
+
+  const [refillRequest] = await Promise.all([
+    page.waitForRequest(`${api}/catalog/tracks/1001/related`), finishPreview(),
+  ]);
+  assert.equal(refillRequest.method(), 'POST');
+  assert.deepEqual(refillRequest.postDataJSON(), { excludedIds: ['1001', '1000'], query: 'fixture' });
+  await queue.getByText('Finding related songs…').waitFor();
+  terminal.resolve();
+  await player.getByText('Fixture Song 3', { exact: true }).waitFor();
+  await player.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.waitForFunction(() => !window.queueTestAudio.paused && window.queueTestAudio.currentTime < 5);
+  await queue.getByText('Fixture Song 4', { exact: true }).waitFor();
+  assert.equal(lastTrackRequests, 2);
+});
+
 test('fills the queue from a song, changes artwork cleanly and opens radio and compact controls', async (t) => {
   const page = await openPage(t);
   await page.addInitScript(() => { Object.defineProperty(window, 'documentPictureInPicture', { value: undefined }); });
@@ -277,8 +408,12 @@ test('fills the queue from a song, changes artwork cleanly and opens radio and c
   const queue = page.getByRole('dialog', { name: 'Queue' });
   await queue.getByText('Fixture Song 6', { exact: true }).waitFor();
   await queue.getByLabel('More options for Fixture Song 2', { exact: true }).click();
-  assert.equal(await queue.getByRole('link', { name: 'Go to song radio' }).getAttribute('href'), '/radio/1001');
-  assert.equal(await queue.getByRole('link', { name: 'Go to album' }).getAttribute('href'), '/album/601');
+  const radio = new URL(await queue.getByRole('link', { name: 'Go to song radio' }).getAttribute('href'), web);
+  assert.equal(radio.pathname, '/radio/1001');
+  assert.equal(radio.searchParams.get('back'), '/radio/1000');
+  const album = new URL(await queue.getByRole('link', { name: 'Go to album' }).getAttribute('href'), web);
+  assert.equal(album.pathname, '/album/601');
+  assert.equal(album.searchParams.get('back'), '/radio/1000');
   await queue.getByRole('button', { name: 'Remove from queue' }).click();
   assert.equal(await queue.getByText('Fixture Song 2', { exact: true }).count(), 0);
   await queue.getByRole('button', { name: 'Close queue' }).click();
@@ -289,13 +424,100 @@ test('fills the queue from a song, changes artwork cleanly and opens radio and c
   assert.equal(await art.getAttribute('data-loaded'), 'false');
   finishImage();
   await player.locator('.player__art img[data-loaded="true"]').waitFor();
+  const barGeometry = () => player.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const gutter = parseFloat(getComputedStyle(document.querySelector('.app-shell')).paddingLeft);
+    return {
+      left: Math.round(bounds.left),
+      right: Math.round(innerWidth - bounds.right),
+      gutter: Math.round(gutter),
+      height: Math.round(bounds.height),
+      minHeight: parseFloat(style.minHeight),
+      bottomGap: Math.round(innerHeight - bounds.bottom),
+      upperCorners: [style.borderTopLeftRadius, style.borderTopRightRadius],
+      lowerCorners: [style.borderBottomLeftRadius, style.borderBottomRightRadius],
+    };
+  });
+  const desktopBar = await barGeometry();
+  assert.equal(desktopBar.left, desktopBar.gutter);
+  assert.equal(desktopBar.right, desktopBar.gutter);
+  assert.equal(desktopBar.height, 94);
+  assert.equal(desktopBar.bottomGap, 0);
+  assert.deepEqual(desktopBar.upperCorners, ['24px', '24px']);
+  assert.deepEqual(desktopBar.lowerCorners, ['0px', '0px']);
   await player.getByRole('button', { name: 'Open miniplayer' }).click();
   await page.locator('.player--mini').waitFor();
   await player.getByRole('button', { name: 'Restore player' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBar = await barGeometry();
+  assert.equal(mobileBar.left, mobileBar.gutter);
+  assert.equal(mobileBar.right, mobileBar.gutter);
+  assert.equal(mobileBar.minHeight, 135);
+  assert.ok(mobileBar.height >= mobileBar.minHeight);
+  assert.equal(mobileBar.bottomGap, 0);
+  assert.deepEqual(mobileBar.upperCorners, desktopBar.upperCorners);
+  assert.deepEqual(mobileBar.lowerCorners, desktopBar.lowerCorners);
   await player.getByRole('button', { name: 'Enter fullscreen' }).click();
   await page.locator('.player--expanded').waitFor();
   await player.getByRole('button', { name: 'Exit fullscreen' }).click();
   await page.locator('.player--expanded').waitFor({ state: 'hidden' });
+});
+
+test('reveals long queue titles without horizontal scrolling', async (t) => {
+  const page = await openPage(t);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const longTitle = 'Fixture Song 2 with a deliberately long title that does not fit in either of the available queue cards';
+  await page.route('**/catalog/search/suggestions?*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data.tracks[1].title = longTitle;
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(`${web}/search`);
+  await page.getByRole('combobox', { name: 'Search songs and artists' }).fill('fixture');
+  await page.getByRole('option', { name: /Play preview: Fixture Song 1 by/ }).click();
+
+  const next = page.getByRole('region', { name: 'Next in queue' });
+  const button = next.locator('.queue-row__play');
+  const title = next.locator('.queue-track-title');
+  await title.getByText(longTitle, { exact: true }).waitFor();
+  assert.equal(await title.evaluate((element) => getComputedStyle(element).textOverflow), 'ellipsis');
+  const initialWidth = await button.evaluate((element) => element.clientWidth);
+  await button.hover();
+  await page.waitForFunction(() =>
+    document.querySelector('.np__card .queue-track-title > span')?.getAnimations().length > 0);
+
+  const motion = await title.locator('span').evaluate((text) => {
+    const animation = text.getAnimations()[0];
+    const { duration, iterations } = animation.effect.getTiming();
+    animation.pause();
+    const offsetAt = (progress) => {
+      animation.currentTime = Number(duration) * progress;
+      return new DOMMatrixReadOnly(getComputedStyle(text).transform).m41;
+    };
+    return {
+      iterations,
+      endOffset: offsetAt(0.7),
+      restartedOffset: offsetAt(1),
+      overflow: Math.ceil(text.getBoundingClientRect().width - text.parentElement.getBoundingClientRect().width),
+    };
+  });
+  assert.equal(motion.iterations, Infinity);
+  assert.equal(motion.endOffset, -motion.overflow);
+  assert.equal(motion.restartedOffset, 0);
+  assert.equal(await button.evaluate((element) => element.scrollWidth), initialWidth);
+
+  await next.getByRole('button', { name: 'View queue' }).click();
+  const queue = page.getByRole('dialog', { name: 'Queue' });
+  await queue.locator('.queue-row__play').filter({ hasText: longTitle }).hover();
+  const nextTitle = queue.locator('.queue-track-title').filter({ hasText: longTitle });
+  assert.equal(await nextTitle.locator('span').evaluate((text) => getComputedStyle(text).animationName), 'queue-title-reveal');
+  assert.equal(await queue.evaluate((element) => element.scrollWidth - element.clientWidth), 0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  assert.equal(await nextTitle.evaluate((element) => getComputedStyle(element).textOverflow), 'ellipsis');
+  assert.equal(await nextTitle.locator('span').evaluate((text) => text.getAnimations().length), 0);
 });
 
 test('remembers completed searches on this browser and clears them', async (t) => {

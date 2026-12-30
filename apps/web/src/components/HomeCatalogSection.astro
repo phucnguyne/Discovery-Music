@@ -1,4 +1,5 @@
 ---
+import { isCatalogId } from '../lib/catalog-navigation';
 import AlbumCard from './AlbumCard.astro';
 import Hero from './Hero.astro';
 import SectionHeader from './SectionHeader.astro';
@@ -58,7 +59,7 @@ const tracks = props.section === 'tracks' ? props.items : undefined;
               subtitle={album.artistName}
               artistId={album.artistId}
               artwork={album.coverUrl}
-              href={`/album/${album.id}`}
+              href={isCatalogId(album.id) ? `/album/${album.id}` : undefined}
             />
           ))}
         </div>

@@ -1,3 +1,4 @@
+import { MAX_QUEUE_EXCLUSIONS } from '@music/config';
 import type { Track } from '@music/types';
 import type { PlayTrackDetail } from './events';
 
@@ -5,6 +6,7 @@ interface Queue {
   tracks: PlayTrackDetail[];
   index: number;
   searching: boolean;
+  searchQuery?: string;
 }
 const emptyQueue: Queue = { tracks: [], index: 0, searching: false };
 let queue = emptyQueue;
@@ -23,13 +25,13 @@ function update(changes: Partial<Queue>) {
   listeners.forEach((listener) => listener());
 }
 export function replaceQueue(detail: PlayTrackDetail) {
-  const { queue: source, queueIndex, ...track } = detail;
+  const { queue: source, queueIndex, searchQuery, ...track } = detail;
   const tracks = (source ?? []).filter(({ previewUrl }) => previewUrl);
   const original = queueIndex === undefined ? undefined : source?.[queueIndex];
   const position = original?.id === track.id ? tracks.indexOf(original) : tracks.findIndex(({ id }) => id === track.id);
   revision++;
   removed.clear();
-  update({ tracks: position < 0 ? [track, ...tracks] : tracks, index: Math.max(position, 0), searching: false });
+  update({ tracks: position < 0 ? [track, ...tracks] : tracks, index: Math.max(position, 0), searching: false, searchQuery });
 }
 export function selectQueuedTrack(index: number) {
   const track = queue.tracks[index];
@@ -46,8 +48,12 @@ export function addQueuedTrack(track: PlayTrackDetail) {
   if (track.previewUrl) update({ tracks: [...queue.tracks, track] });
 }
 export function startQueueSearch() {
+  const upcoming = queue.tracks.slice(queue.index).map(({ id }) => id);
+  const played = queue.tracks.slice(0, queue.index).reverse().map(({ id }) => id);
+  const excludedIds = [...new Set([...upcoming, ...[...removed].reverse(), ...played])]
+    .filter((id) => /^\d{1,20}$/.test(id)).slice(0, MAX_QUEUE_EXCLUSIONS);
   update({ searching: true });
-  return revision;
+  return { revision, excludedIds, query: queue.searchQuery };
 }
 export function finishQueueSearch(requestRevision: number, tracks: PlayTrackDetail[]) {
   if (requestRevision !== revision) return;

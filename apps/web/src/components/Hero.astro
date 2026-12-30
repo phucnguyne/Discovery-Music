@@ -1,4 +1,5 @@
 ---
+import { isCatalogId, withCatalogReturn } from '../lib/catalog-navigation';
 import VinylArt from './VinylArt.astro';
 import { getDisplayArtists } from '../lib/artist-display';
 import { formatDuration } from '../lib/format';
@@ -17,12 +18,12 @@ const artists = track ? getDisplayArtists(track.artistName, track.artistId) : []
     <section class="hero">
       <div class="hero__copy">
         <span class="hero__eyebrow">No. 1 on today's chart</span>
-        <h2 class="hero__title"><a href={`/track/${encodeURIComponent(track.id)}`}>{track.title}</a></h2>
+        <h2 class="hero__title">{isCatalogId(track.id) ? <a href={withCatalogReturn(`/track/${track.id}`, Astro.url)}>{track.title}</a> : track.title}</h2>
         <p class="hero__artist">
           {artists.map((artist, index) => (
             <>
               {index > 0 && ', '}
-              <a href={artist.href}>{artist.name}</a>
+              <a href={withCatalogReturn(artist.href, Astro.url)}>{artist.name}</a>
             </>
           ))}
           {track.albumTitle ? ` — ${track.albumTitle}` : ''}

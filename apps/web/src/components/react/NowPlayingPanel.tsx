@@ -4,6 +4,7 @@ import { thumbSrc } from '../../lib/format';
 import { getDisplayArtists } from '../../lib/artist-display';
 import { addQueuedTrack, readInitialQueue, readQueue, removeQueuedTrack, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
 import { setTrackFavorite } from '../../lib/favorite-mutation.client';
+import { isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
 import { withStorefront } from '../../lib/storefront';
 import PlayerArtwork, { panelCoverSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
@@ -83,12 +84,30 @@ function QueueRow({ track, position, closeQueue, announce }: {
   closeQueue: () => void;
   announce: (message: string) => void;
 }) {
+  const valid = isCatalogId(track.id);
   const id = encodeURIComponent(track.id);
   const artist = getDisplayArtists(track.artist, track.artistId, track.country)[0];
-  const link = (path: string) => withStorefront(path, track.country);
-  const trackUrl = link(`/track/${id}`);
+  const returnTo = window.location.pathname + window.location.search;
+  const link = (path: string) => withCatalogReturn(withStorefront(path, track.country), returnTo);
+  const albumHref = isCatalogId(track.albumId) ? link(`/album/${track.albumId}`)
+    : valid && track.album ? link(`/track/${id}?open=album`) : undefined;
+
+  function measureTitle(button: HTMLButtonElement) {
+    const title = button.querySelector<HTMLElement>('.queue-track-title');
+    const text = title?.firstElementChild;
+    if (!title || !text) return;
+    const overflow = Math.ceil(text.getBoundingClientRect().width - title.getBoundingClientRect().width);
+    title.toggleAttribute('data-overflow', overflow > 0);
+    if (overflow <= 0) return;
+    title.style.setProperty('--title-shift', `${-overflow}px`);
+    title.style.setProperty('--title-duration', `${Math.max(5, overflow / 28 + 2)}s`);
+  }
+
   return <li className="queue-row">
-    <button className="queue-row__play" type="button" onClick={() => window.dispatchEvent(new CustomEvent(PLAY_QUEUE_ITEM_EVENT, { detail: position }))}>
+    <button className="queue-row__play" type="button"
+      onPointerEnter={(event) => measureTitle(event.currentTarget)}
+      onFocus={(event) => measureTitle(event.currentTarget)}
+      onClick={() => window.dispatchEvent(new CustomEvent(PLAY_QUEUE_ITEM_EVENT, { detail: position }))}>
       <TrackLabel track={track} />
     </button>
     <details className="queue-options">
@@ -105,10 +124,10 @@ function QueueRow({ track, position, closeQueue, announce }: {
         }}>Add to favorite songs</button>
         <button type="button" onClick={() => { removeQueuedTrack(position); announce(`Removed ${track.title} from queue.`); }}>Remove from queue</button>
         <button type="button" onClick={() => { addQueuedTrack(track); announce(`Added ${track.title} to the end of the queue.`); }}>Add to queue</button>
-        <a href={link(`/radio/${id}`)}>Go to song radio</a>
-        {artist && <a href={artist.href}>Go to artist</a>}
-        {(track.album || track.albumId) && <a href={track.albumId ? link(`/album/${encodeURIComponent(track.albumId)}`) : link(`/track/${id}?open=album`)}>Go to album</a>}
-        <a href={trackUrl + '#credits'}>View credits</a>
+        {valid && <a href={link(`/radio/${id}`)}>Go to song radio</a>}
+        {artist && <a href={withCatalogReturn(artist.href, returnTo)}>Go to artist</a>}
+        {albumHref && <a href={albumHref}>Go to album</a>}
+        {valid && <a href={link(`/track/${id}#credits`)}>View credits</a>}
       </div>
     </details>
   </li>;
@@ -118,7 +137,7 @@ function TrackLabel({ track }: { track: PlayTrackDetail }) {
   return <span className="queue-track-label">
     <img src={thumbSrc(track.artwork)} alt="" width={36} height={36} loading="lazy" />
     <span>
-      <strong>{track.title}</strong>
+      <strong className="queue-track-title"><span>{track.title}</span></strong>
       <small>{track.artist}</small>
     </span>
   </span>;

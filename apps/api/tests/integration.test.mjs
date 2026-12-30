@@ -365,6 +365,26 @@ test('reports an upstream 503 for search and track pages, then serves a retry', 
   assert.deepEqual(retriedTracks.data.tracks.map(({ id }) => id), [track.trackId]);
 });
 
+test('separates an album lookup outage from a missing catalog item', async (t) => {
+  let available = false;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    if (!available) return new Response(null, { status: 503 });
+    return Response.json({ results: new URL(input).searchParams.get('id') === '7045' ? [{
+      wrapperType: 'collection',
+      collectionId: 7045,
+      collectionName: 'Recovered Album',
+      artistName: 'Various Artists',
+    }] : [] });
+  });
+  const unavailable = await request('GET', '/catalog/albums/7045', 503);
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store');
+  available = true;
+  const recovered = await request('GET', '/catalog/albums/7045', 200);
+  assert.equal(recovered.data.album.title, 'Recovered Album');
+  assert.equal(recovered.data.album.artistId, '');
+  await request('GET', '/catalog/albums/7046', 404);
+});
+
 test('reports an upstream timeout for search and track pages', { timeout: 10_000 }, async (t) => {
   t.mock.method(globalThis, 'fetch', (_input, { signal }) =>
     new Promise((_resolve, reject) => {
@@ -638,6 +658,45 @@ test('keeps one source freshness deadline on cache hits and refreshes storefront
   assert.notDeepEqual((await getChart('ca')).data, first.data);
   assert.deepEqual((await getChart('jp')).data, other.data);
   assert.deepEqual(calls, ['ca', 'jp', 'ca']);
+});
+
+test('refills the queue from playable search, artist and genre matches beyond the radio limit', async (t) => {
+  const song = (trackId, overrides = {}) => ({
+    wrapperType: 'track', kind: 'song', trackId, trackName: `Fixture ${trackId}`,
+    artistId: 971, artistName: 'Test Artist', primaryGenreName: 'Rock',
+    previewUrl: 'https://example.test/fixture.m4a', ...overrides,
+  });
+  const artistSongs = Array.from({ length: 36 }, (_, index) => song(9700 + index));
+  delete artistSongs[31].previewUrl;
+  const requested = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    requested.push(url);
+    if (url.pathname === '/lookup') {
+      return Response.json({ results: url.searchParams.get('entity') === 'song' ? artistSongs : [artistSongs[0]] });
+    }
+    const term = url.searchParams.get('term');
+    if (term === 'favorite riff') return Response.json({ results: [artistSongs[0], song(9751, { artistId: 972 })] });
+    const limit = Number(url.searchParams.get('limit'));
+    const genreSongs = [...artistSongs.slice(0, 30), song(9750, { artistId: 972 }), song(9760, { artistId: 973, primaryGenreName: 'Jazz' })];
+    return Response.json({ results: genreSongs.slice(0, limit) });
+  });
+
+  const endpoint = '/catalog/tracks/9700/related?country=gb';
+  const radio = await request('GET', endpoint, 200);
+  assert.equal(radio.data.tracks.length, 30);
+  assert.ok(radio.headers.has('Vercel-CDN-Cache-Control'));
+
+  const excludedIds = artistSongs.slice(0, 31).map(({ trackId }) => String(trackId));
+  const first = await request('POST', endpoint, 200, { body: { excludedIds, query: 'Favorite Riff' } });
+  assert.equal(first.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(first.data.tracks.map(({ id }) => id), ['9751', '9732', '9733', '9734', '9735', '9750']);
+  const second = await request('POST', endpoint, 200, { body: { excludedIds: [...excludedIds, '9751', '9732'] } });
+  assert.deepEqual(second.data.tracks.map(({ id }) => id), ['9733', '9734', '9735', '9750']);
+  assert.equal(requested.filter((url) => url.pathname === '/lookup' && url.searchParams.get('entity') === 'song').length, 1);
+  assert.equal(requested.filter((url) => url.searchParams.get('term') === 'favorite riff').length, 1);
+  assert.ok(requested.every((url) => url.searchParams.get('country') === 'gb'));
+  await request('POST', endpoint, 400, { body: { excludedIds: ['invalid'] } });
 });
 
 test('ranks plays privately, deduplicates playback retries, and recommends related unplayed songs', async (t) => {

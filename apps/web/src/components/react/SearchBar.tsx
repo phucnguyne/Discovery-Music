@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { navigate } from 'astro:transitions/client';
 import type { SearchSuggestions, Track } from '@music/types';
 import { dispatchPlayTrack } from '../../lib/events';
+import { artistHref } from '../../lib/artist-display';
+import { isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
 import { api } from '../../lib/api';
 import { thumbSrc } from '../../lib/format';
 import { clearSearches, recentSearches, rememberSearch, subscribeSearches } from '../../lib/search-history.client';
@@ -112,7 +114,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
     const selected = queue[queueIndex];
     if (!selected) return;
     rememberSearch(query);
-    dispatchPlayTrack({ ...selected, queue, queueIndex });
+    dispatchPlayTrack({ ...selected, queue, queueIndex, searchQuery: query });
     setOpen(false);
     setActiveIndex(-1);
   }
@@ -191,7 +193,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
               <p className="searchbar__group" aria-hidden="true">Artists</p>
               {artists.map((artist, index) => (
                 <a key={artist.id} role="option" id={optionId(index)} aria-selected={activeIndex === index}
-                  tabIndex={-1} onClick={() => rememberSearch(query)} href={`/artist/${artist.id}?from=search&q=${encodeURIComponent(query)}`}>
+                  tabIndex={-1} onClick={() => rememberSearch(query)} href={withCatalogReturn(artistHref(artist.name, artist.id), resultsHref)}>
                   <span className="searchbar__avatar" aria-hidden="true">
                     {artist.name.slice(0, 1)}
                     {artist.coverUrl && <img src={thumbSrc(artist.coverUrl)} alt="" width={34} height={34}
@@ -224,7 +226,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
                 };
                 return track.previewUrl
                   ? <button key={track.id} type="button" {...option} onClick={() => play(track)} aria-label={`Play preview: ${track.title} by ${track.artistName}`}>{content}<span aria-hidden="true">▶</span></button>
-                  : <a key={track.id} {...option} href={`/track/${track.id}`} onClick={() => rememberSearch(query)}>{content}</a>;
+                  : <a key={track.id} {...option} href={isCatalogId(track.id) ? withCatalogReturn(`/track/${track.id}`, resultsHref) : resultsHref} onClick={() => rememberSearch(query)}>{content}</a>;
               })}
             </div>
           )}

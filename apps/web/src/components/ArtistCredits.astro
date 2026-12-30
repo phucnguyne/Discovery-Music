@@ -1,4 +1,5 @@
 ---
+import { withCatalogReturn } from '../lib/catalog-navigation';
 import { getDisplayArtists } from '../lib/artist-display';
 
 interface Props {
@@ -15,7 +16,7 @@ const artists = getDisplayArtists(name, artistId, country);
   {artists.map((artist, index) => (
     <>
       {index > 0 && ', '}
-      <a href={artist.href}>{artist.name}</a>
+      <a href={withCatalogReturn(artist.href, Astro.url)}>{artist.name}</a>
     </>
   ))}
 </span>

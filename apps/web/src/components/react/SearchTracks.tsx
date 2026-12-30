@@ -3,6 +3,7 @@ import type { ArtistTrackSort, Track } from '@music/types';
 import { api } from '../../lib/api';
 import { formatDuration, thumbSrc } from '../../lib/format';
 import ArtistNames from './ArtistNames';
+import { isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
 import { withStorefront } from '../../lib/storefront';
 
 type Props = {
@@ -15,6 +16,7 @@ type Props = {
   artistCountry?: string;
   syncFavoritesOnRender?: boolean;
   moreArtistHref?: string;
+  returnTo?: string;
 } & (
   | { query: string; artistId?: never; genreSlug?: never }
   | { artistId: string; query?: never; genreSlug?: never }
@@ -30,6 +32,7 @@ export default function SearchTracks({
   genreSlug,
   syncFavoritesOnRender,
   moreArtistHref,
+  returnTo = '/',
   initialTracks,
   hasMore: initialHasMore,
   heading = 'Songs',
@@ -95,8 +98,10 @@ export default function SearchTracks({
               height={44}
             />
             <div className="track-row__meta">
-              <p className="track-row__title"><a href={withStorefront(`/track/${encodeURIComponent(track.id)}`, artistCountry)}>{track.title}</a></p>
-              <ArtistNames className="track-row__artist" name={track.artistName} artistId={track.artistId} />
+              <p className="track-row__title">{isCatalogId(track.id)
+                ? <a href={withCatalogReturn(withStorefront(`/track/${track.id}`, artistCountry), returnTo)}>{track.title}</a>
+                : track.title}</p>
+              <ArtistNames className="track-row__artist" name={track.artistName} artistId={track.artistId} country={artistCountry} returnTo={returnTo} />
             </div>
             <div className="track-row__stat">
               <span className="track-row__duration">{formatDuration(track.durationMs)}</span>
@@ -162,6 +167,7 @@ export default function SearchTracks({
                 type="button"
                 aria-label={`Play ${track.title} by ${track.artistName}`}
                 data-play-button
+                data-search-query={query}
                 data-track-id={track.id}
                 data-title={track.title}
                 data-artist={track.artistName}

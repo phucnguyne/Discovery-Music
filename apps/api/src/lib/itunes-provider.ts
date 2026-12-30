@@ -116,7 +116,7 @@ function toTrack(t: RawTrack): Track {
   return {
     id: String(t.trackId),
     title: t.trackName,
-    artistId: String(t.artistId),
+    artistId: t.artistId ? String(t.artistId) : '',
     artistName: t.artistName,
     albumId: t.collectionId ? String(t.collectionId) : undefined,
     albumTitle: t.collectionName,
@@ -133,7 +133,7 @@ function toAlbum(a: RawAlbum): Album {
   return {
     id: String(a.collectionId),
     title: a.collectionName,
-    artistId: String(a.artistId),
+    artistId: a.artistId ? String(a.artistId) : '',
     artistName: a.artistName,
     coverUrl: artworkSrc(a.artworkUrl100, 600),
     releaseDate: a.releaseDate,
@@ -302,12 +302,13 @@ export async function fetchTopAlbums(country: string): Promise<Album[] | null> {
 // Lookup by collectionId with entity=song returns the album's own record
 // (wrapperType 'collection') *plus* every track on it in one response —
 // this is what powers the album detail page's tracklist.
-export async function lookupAlbum(albumId: string, limit = 25, country = 'us'): Promise<{ album: Album; tracks: Track[] } | null> {
+export async function lookupAlbum(albumId: string, limit = 25, country = 'us'): Promise<{ album: Album; tracks: Track[] } | null | undefined> {
   const url = `${LOOKUP_URL}?id=${albumId}&entity=song&limit=${limit}&country=${country}`;
   const data = await safeFetchJSON<{ results: (RawAlbum | RawTrack)[] }>(url);
-  const results = data?.results ?? [];
+  if (!Array.isArray(data?.results)) return null;
+  const results = data.results;
   const albumRaw = results.find((r): r is RawAlbum => r.wrapperType === 'collection');
-  if (!albumRaw) return null;
+  if (!albumRaw) return undefined;
   const tracks = (results.filter((r) => r.wrapperType === 'track') as RawTrack[]).map(toTrack);
   return { album: toAlbum(albumRaw), tracks };
 }

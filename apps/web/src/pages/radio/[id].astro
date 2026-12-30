@@ -6,26 +6,31 @@ import TrackRow from '../../components/TrackRow.astro';
 import CatalogRetry from '../../components/CatalogRetry.astro';
 import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
+import { catalogReturn, isCatalogId } from '../../lib/catalog-navigation';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 const api = catalogApi(Astro.response.headers, 5_000);
 const id = Astro.params.id ?? '';
 const country = readStorefront(Astro.url.searchParams.get('country'));
 let radio: Awaited<ReturnType<typeof api.relatedTracks>> | undefined;
-try {
-  radio = await api.relatedTracks(id, country);
-  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-tracks', `track-${id}`]);
-} catch (error) {
-  Astro.response.status = error instanceof MusicApiError && (error.status === 400 || error.status === 404) ? 404 : 503;
-  Astro.response.headers.set('Cache-Control', 'no-store');
+if (isCatalogId(id)) {
+  try {
+    radio = await api.relatedTracks(id, country);
+    setPublicCatalogCache(Astro.response.headers, 900, ['catalog-tracks', `track-${id}`]);
+  } catch (error) {
+    Astro.response.status = error instanceof MusicApiError && (error.status === 400 || error.status === 404) ? 404 : 503;
+  }
+} else {
+  Astro.response.status = 404;
 }
+const back = catalogReturn(Astro.url, radio ? withStorefront(`/track/${id}`, country) : '/');
 
 const title = radio ? `${radio.seed.title} radio` : 'Song radio';
 const tracks = radio ? [radio.seed, ...radio.tracks] : [];
 ---
 
 <Layout title={title} noindex={!radio}>
-  <TopBar title={title} eyebrow="Song radio" backHref={withStorefront(`/track/${encodeURIComponent(id)}`, country)} backLabel="song" />
+  <TopBar title={title} eyebrow="Song radio" backHref={back.href} backLabel={back.label} />
   {radio ? <section class="section" aria-label="Songs in this radio">
     <div class="track-list">
       {tracks.map((track, index) => (
