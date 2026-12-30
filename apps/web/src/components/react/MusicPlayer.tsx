@@ -6,6 +6,7 @@ import { ignoresShortcut } from '../../lib/keyboard';
 import { thumbSrc } from '../../lib/format';
 import PlayerArtwork, { panelCoverSize, playerThumbnailSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
+import MiniPlayer from './MiniPlayer';
 import { finishQueueSearch, playableTrack, readInitialQueue, readQueue, replaceQueue, selectQueuedTrack, startQueueSearch, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
 import '../../styles/player.css';
 
@@ -186,9 +187,10 @@ export default function MusicPlayer() {
     const pip = (window as PictureInPictureWindow).documentPictureInPicture;
     if (pip) {
       try {
-        const floating = await pip.requestWindow({ width: 350, height: 192 });
+        const floating = await pip.requestWindow({ width: 338, height: 110 });
         floatingRef.current = floating;
         floating.document.title = 'Discovery Music player';
+        floating.document.body.style.cssText = 'margin:0;background:#26242d';
         floating.addEventListener('pagehide', () => {
           floatingRef.current = null;
           setFloatingWindow(null);
@@ -300,8 +302,26 @@ export default function MusicPlayer() {
     );
   }
 
+  const miniControls = {
+    track: current, isPlaying, progress, duration,
+    hasPrevious: queueIndex > 0,
+    hasNext: queueIndex < queue.length - 1,
+    onToggle: togglePlay,
+    onPrevious: () => playAtIndex(queueIndex - 1),
+    onNext: () => playAtIndex(queueIndex + 1),
+    onSeek: seek,
+  };
+
+  if (mini) {
+    return (
+      <div className="player player--mini">
+        <MiniPlayer {...miniControls} closeLabel="Restore player" onClose={() => setMini(false)} />
+      </div>
+    );
+  }
+
   return (
-    <div ref={playerRef} className={`player${expanded ? ' player--expanded' : ''}${mini ? ' player--mini' : ''}`}>
+    <div ref={playerRef} className={`player${expanded ? ' player--expanded' : ''}`}>
       <div className="player__track">
         <PlayerArtwork key={current.id} artwork={current.artwork} size={expanded ? 600 : playerThumbnailSize} className="player__art" />
         <div className="player__meta">
@@ -407,26 +427,7 @@ export default function MusicPlayer() {
         </button>}
       </div>
       {floatingWindow && createPortal(
-        <div className="mini-window">
-          <style>{`
-            body { margin: 0; background: #f5f4f7; }
-            .mini-window { box-sizing: border-box; display: grid; gap: 12px; padding: 14px; color: #17151d; font: 15px system-ui, sans-serif; }
-            .mini-window strong, .mini-window small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-            .mini-window small { color: #57535f; }
-            .mini-window nav { display: flex; gap: 8px; align-items: center; }
-            .mini-window button { padding: 6px 8px; border-radius: 9px; border: 1px solid #d5d3db; background: white; color: #17151d; cursor: pointer; }
-            .mini-window input { width: 100%; accent-color: #08766f; }
-          `}</style>
-          <strong>{current.title}</strong>
-          <small>{current.artist}</small>
-          <nav aria-label="Miniplayer controls">
-            <button type="button" disabled={queueIndex === 0} onClick={() => playAtIndex(queueIndex - 1)}>Previous</button>
-            <button type="button" onClick={togglePlay}>{isPlaying ? 'Pause' : 'Play'}</button>
-            <button type="button" disabled={queueIndex >= queue.length - 1} onClick={() => playAtIndex(queueIndex + 1)}>Next</button>
-            <button type="button" onClick={() => floatingWindow.close()}>Close</button>
-          </nav>
-          <input aria-label="Seek in miniplayer" type="range" min={0} max={duration} step={0.1} value={progress} onChange={seek} />
-        </div>,
+        <MiniPlayer {...miniControls} closeLabel="Close miniplayer" onClose={() => floatingWindow.close()} />,
         floatingWindow.document.body,
       )}
     </div>

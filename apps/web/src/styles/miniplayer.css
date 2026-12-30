@@ -1,0 +1,35 @@
+.mini-player, .mini-player * { box-sizing: border-box; }
+.mini-player {
+  display: grid; gap: 8px; width: 100%; padding: 11px 13px;
+  background: #26242d; color: #f7f4fa; font: 14px/1.35 var(--font-body, system-ui, sans-serif);
+}
+.mini-player__row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 32px; align-items: center; gap: 10px; }
+.mini-player__cover {
+  width: 40px; height: 40px; border-radius: 8px; background: #45414d;
+  position: relative; overflow: hidden; display: grid; place-items: center;
+}
+.mini-player__cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
+.mini-player__cover img[data-loaded="true"] { opacity: 1; }
+.mini-player__track { min-width: 0; }
+.mini-player__track > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-player__track span { margin-top: 2px; color: #cfc9d5; font-size: .81rem; }
+.mini-player__bottom { display: flex; align-items: center; gap: 13px; }
+.mini-player__transport { display: flex; align-items: center; gap: 3px; flex: none; }
+.mini-player button {
+  width: 30px; height: 30px; padding: 0; display: grid; place-items: center;
+  color: inherit; border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+}
+.mini-player button:hover:not(:disabled) { background: #47424e; }
+.mini-player button:disabled { opacity: .38; cursor: default; }
+.mini-player button:focus-visible, .mini-player input:focus-visible { outline: 2px solid #8de8d8; outline-offset: 2px; }
+.mini-player .mini-player__play { width: 34px; height: 34px; background: #a0e3d7; color: #183832; }
+.mini-player .mini-player__play:hover { background: #c0f6ed; }
+.mini-player .mini-player__close { color: #cfc9d5; }
+.mini-player__timeline { position: relative; flex: 1; min-width: 55px; height: 4px; border-radius: 999px; background: #615b69; }
+.mini-player__timeline span { display: block; height: 100%; border-radius: inherit; background: #a0e3d7; }
+.mini-player__timeline input {
+  position: absolute; inset: -8px 0; width: 100%; height: 20px; margin: 0;
+  appearance: none; background: transparent; cursor: pointer;
+}
+.mini-player__timeline input::-webkit-slider-thumb { appearance: none; width: 1px; height: 20px; background: transparent; }
+.mini-player__timeline input::-moz-range-thumb { width: 1px; height: 20px; background: transparent; border: 0; }

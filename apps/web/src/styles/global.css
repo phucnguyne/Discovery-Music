@@ -132,7 +132,7 @@ p {
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--now-w);
   min-height: 100dvh;
   gap: var(--shell-gap);
-  padding: var(--shell-gap) var(--shell-gap) calc(var(--player-h) + 2 * var(--shell-gap));
+  padding: var(--shell-gap) var(--shell-gap) calc(var(--player-h) + 2 * var(--shell-gap) + env(safe-area-inset-bottom));
 }
 
 .main-col {
