@@ -114,7 +114,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
     const selected = queue[queueIndex];
     if (!selected) return;
     rememberSearch(query);
-    dispatchPlayTrack({ ...selected, queue, queueIndex });
+    dispatchPlayTrack({ ...selected, queue, queueIndex, searchQuery: query });
     setOpen(false);
     setActiveIndex(-1);
   }

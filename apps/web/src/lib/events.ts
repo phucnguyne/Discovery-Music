@@ -32,6 +32,7 @@ export interface PlayTrackDetail {
   /** The rest of the current list, so next/prev in the player has somewhere to go. */
   queue?: PlayTrackDetail[];
   queueIndex?: number;
+  searchQuery?: string;
 }
 
 let pendingPlay: PlayTrackDetail | undefined;

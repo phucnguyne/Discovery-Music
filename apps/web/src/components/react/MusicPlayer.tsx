@@ -32,11 +32,11 @@ export default function MusicPlayer() {
   const [error, setError] = useState<string | null>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
   const [autoplayNext, setAutoplayNext] = useState(true);
+  const [awaitingNext, setAwaitingNext] = useState(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const playRequest = useRef(0);
   const playerRef = useRef<HTMLDivElement>(null);
-  const waitingNext = useRef(false);
   const [expanded, setExpanded] = useState(false);
   const [mini, setMini] = useState(false);
   const [floatingWindow, setFloatingWindow] = useState<Window | null>(null);
@@ -59,7 +59,7 @@ export default function MusicPlayer() {
       else if (mode === 'list') playAtIndex((index + 1) % tracks.length);
       else if (autoplayNextRef.current && tracks[index + 1]) playAtIndex(index + 1);
       else {
-        waitingNext.current = autoplayNextRef.current;
+        setAwaitingNext(autoplayNextRef.current);
         setIsPlaying(false);
       }
     };
@@ -92,7 +92,7 @@ export default function MusicPlayer() {
   useEffect(() => { autoplayNextRef.current = autoplayNext; }, [autoplayNext]);
 
   const loadTrack = useCallback((track: PlayTrackDetail) => {
-    waitingNext.current = false;
+    setAwaitingNext(false);
     setError(null);
     setCurrent(track);
     setIsPlaying(false);
@@ -133,23 +133,28 @@ export default function MusicPlayer() {
     };
   }, [loadTrack, playAtIndex]);
 
+  const hasNext = queueIndex + 1 < queue.length;
   useEffect(() => {
-    if (!current || !autoplayNext || queue.length - queueIndex > 5 || searching || attempted.current.has(current.id)) return;
-    attempted.current.add(current.id);
+    if (!current || !autoplayNext || repeatMode !== 'off' || searching || queue.length - queueIndex > 5) return;
+    if (awaitingNext && hasNext) return;
+    // When the last preview ends, try again even if the prefetch returned no usable tracks.
+    const attempt = `${queueIndex}:${current.id}:${awaitingNext ? 'ended' : 'prefetch'}`;
+    if (attempted.current.has(attempt)) return;
+    attempted.current.add(attempt);
     const controller = new AbortController();
     relatedRequest.current = controller;
-    const revision = startQueueSearch();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(9_000)]);
-    void api.relatedTracks(current.id, current.country, signal).then(({ tracks }) => {
+    const { revision, excludedIds, query } = startQueueSearch();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+    void api.queueRecommendations(current.id, current.country, { excludedIds, query }, signal).then(({ tracks }) => {
       finishQueueSearch(revision, tracks.map((track) => playableTrack(track, current.country)));
     }).catch(() => finishQueueSearch(revision, []));
-  }, [current, autoplayNext, queue, queueIndex, searching]);
+  }, [current, autoplayNext, repeatMode, queue.length, queueIndex, searching, awaitingNext, hasNext]);
 
   useEffect(() => {
-    if (waitingNext.current && autoplayNext && repeatMode === 'off' && queue[queueIndex + 1]) {
+    if (awaitingNext && autoplayNext && repeatMode === 'off' && hasNext) {
       playAtIndex(queueIndex + 1);
     }
-  }, [queue, queueIndex, autoplayNext, repeatMode, playAtIndex]);
+  }, [awaitingNext, hasNext, queueIndex, autoplayNext, repeatMode, playAtIndex]);
 
   const upcomingCover = queue[queueIndex + 1]?.artwork;
   useEffect(() => {
@@ -229,7 +234,7 @@ export default function MusicPlayer() {
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio || !current) return;
-    waitingNext.current = false;
+    setAwaitingNext(false);
     if (isPlaying) {
       audio.pause();
       setProgress(audio.currentTime);
@@ -395,7 +400,7 @@ export default function MusicPlayer() {
           aria-label={`Autoplay next ${autoplayNext ? 'on' : 'off'}`}
           aria-pressed={autoplayNext}
           title={`Autoplay next: ${autoplayNext ? 'on' : 'off'}`}
-          onClick={() => { waitingNext.current = false; setAutoplayNext((enabled) => !enabled); }}
+          onClick={() => { setAwaitingNext(false); setAutoplayNext((enabled) => !enabled); }}
         >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path d="M4 5h10M4 9h10M4 13h6M17 12l5 4-5 4v-8z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />

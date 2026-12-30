@@ -18,6 +18,8 @@ export const API_BASE_URL = env.PUBLIC_API_BASE_URL ?? `http://localhost:${API_P
 // has to echo back a known, explicit origin instead of '*'.
 export const WEB_ORIGIN = env.WEB_ORIGIN ?? 'http://localhost:4321';
 
+export const MAX_QUEUE_EXCLUSIONS = 500;
+
 export const CACHE_TTL_MS = {
   search: 60_000, // 1 min — user is actively typing, keep it fresh
   charts: 15 * 60_000, // 15 min — trending/new-releases move slowly

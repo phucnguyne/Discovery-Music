@@ -97,6 +97,7 @@ document.addEventListener('click', (e) => {
     genre: btn.dataset.genre || undefined,
     queue,
     queueIndex,
+    searchQuery: btn.dataset.searchQuery,
   });
 });
 

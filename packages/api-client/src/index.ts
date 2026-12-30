@@ -110,6 +110,10 @@ export function createMusicApiClient(options: MusicApiClientOptions = {}) {
     featuredGenres: () => request<Genre[]>('/catalog/genres/featured', { credentials: 'omit' }),
     relatedTracks: (id: string, country?: string, signal?: AbortSignal) =>
       request<{ seed: Track; tracks: Track[] }>(withStorefront(`/catalog/tracks/${encodeURIComponent(id)}/related`, country), { signal }),
+    queueRecommendations: (id: string, country: string | undefined, input: { excludedIds: string[]; query?: string }, signal: AbortSignal) =>
+      request<{ tracks: Track[] }>(withStorefront(`/catalog/tracks/${encodeURIComponent(id)}/related`, country), {
+        method: 'POST', body: JSON.stringify(input), signal,
+      }),
     genreCatalog: (slug: string, offset = 0, signal?: AbortSignal) =>
       request<{
         genre: Genre; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean; albums: Album[]; albumsAvailable: boolean;
