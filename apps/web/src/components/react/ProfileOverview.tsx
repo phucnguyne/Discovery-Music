@@ -1,3 +1,5 @@
+import { artistHref } from '../../lib/artist-display';
+import { withCatalogReturn } from '../../lib/catalog-navigation';
 import ProfileAvatar from './ProfileAvatar';
 import { useEffect, useState } from 'react';
 import { MusicApiError } from '@music/api-client';
@@ -151,7 +153,7 @@ export default function ProfileOverview() {
                   <span className="profile-recent__title">{track.title}</span>
                   <ArtistNames className="profile-recent__artist" name={track.artistName} artistId={track.artistId} />
                 </div>
-                <a className="profile-recent__open" href={`/artist/${encodeURIComponent(track.artistId)}`} aria-label={`View ${track.artistName}`}>
+                <a className="profile-recent__open" href={withCatalogReturn(artistHref(track.artistName, track.artistId), '/profile')} aria-label={`View ${track.artistName}`}>
                   <span aria-hidden="true">↗</span>
                 </a>
               </li>

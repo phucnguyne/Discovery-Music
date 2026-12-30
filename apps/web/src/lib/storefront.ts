@@ -7,6 +7,9 @@ export function readStorefront(value: string | null) {
 
 export function withStorefront(href: string, country?: string) {
   if (!country) return href;
-  const separator = href.includes('?') ? '&' : '?';
-  return `${href}${separator}country=${encodeURIComponent(country)}`;
+  const hash = href.indexOf('#');
+  const path = hash === -1 ? href : href.slice(0, hash);
+  const fragment = hash === -1 ? '' : href.slice(hash);
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}country=${encodeURIComponent(country)}${fragment}`;
 }

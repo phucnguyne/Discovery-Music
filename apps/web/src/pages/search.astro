@@ -1,4 +1,6 @@
 ---
+import { catalogReturn, isCatalogId, withCatalogReturn } from '../lib/catalog-navigation';
+import { artistHref } from '../lib/artist-display';
 import Layout from '../layouts/Layout.astro';
 import TopBar from '../components/TopBar.astro';
 import SectionHeader from '../components/SectionHeader.astro';
@@ -15,6 +17,7 @@ export const prerender = false;
 const api = catalogApi(Astro.response.headers);
 
 const q = Astro.url.searchParams.get('q')?.trim() ?? '';
+const back = catalogReturn(Astro.url);
 let results: Awaited<ReturnType<typeof api.search>> = { tracks: [], albums: [], artists: [] };
 let searchFailed = false;
 
@@ -35,7 +38,7 @@ if (q) {
   title={q ? `“${q}”` : 'Search'}
   description={q ? `Search songs, albums and artists matching “${q}”.` : 'Search the music catalog for songs, albums and artists.'}
 >
-  <TopBar eyebrow="Search" title={q ? `Results for “${q}”` : 'Search the catalog'} backHref="/" backLabel="home" />
+  <TopBar eyebrow="Search" title={q ? `Results for “${q}”` : 'Search the catalog'} backHref={back.href} backLabel={back.label} />
 
   {!q && <p class="empty-state" role="status">Type a song, artist, or album into the search box above to get started.</p>}
 
@@ -51,7 +54,7 @@ if (q) {
         <SectionHeader title="Artists" />
         <div class="grid-cards">
           {results.artists.map((a) => (
-            <a class="artist-chip" href={`/artist/${a.id}?from=search&q=${encodeURIComponent(q)}`}>
+            <a class="artist-chip" href={withCatalogReturn(artistHref(a.name, a.id), Astro.url)}>
               <span class="artist-chip__avatar" aria-hidden="true">
                 {a.name.slice(0, 1)}
                 <img
@@ -80,6 +83,7 @@ if (q) {
       <SearchTracks
         client:load
         query={q}
+        returnTo={Astro.url.pathname + Astro.url.search}
         initialTracks={results.tracks.slice(0, 10)}
         hasMore={results.tracks.length > 10}
       />
@@ -96,7 +100,7 @@ if (q) {
               title={a.title}
               subtitle={a.artistName}
               artwork={a.coverUrl}
-              href={`/album/${a.id}?from=search&q=${encodeURIComponent(q)}`}
+              href={isCatalogId(a.id) ? `/album/${a.id}` : undefined}
             />
           ))}
         </div>

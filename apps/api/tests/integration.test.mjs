@@ -365,6 +365,26 @@ test('reports an upstream 503 for search and track pages, then serves a retry', 
   assert.deepEqual(retriedTracks.data.tracks.map(({ id }) => id), [track.trackId]);
 });
 
+test('separates an album lookup outage from a missing catalog item', async (t) => {
+  let available = false;
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    if (!available) return new Response(null, { status: 503 });
+    return Response.json({ results: new URL(input).searchParams.get('id') === '7045' ? [{
+      wrapperType: 'collection',
+      collectionId: 7045,
+      collectionName: 'Recovered Album',
+      artistName: 'Various Artists',
+    }] : [] });
+  });
+  const unavailable = await request('GET', '/catalog/albums/7045', 503);
+  assert.equal(unavailable.headers.get('Cache-Control'), 'no-store');
+  available = true;
+  const recovered = await request('GET', '/catalog/albums/7045', 200);
+  assert.equal(recovered.data.album.title, 'Recovered Album');
+  assert.equal(recovered.data.album.artistId, '');
+  await request('GET', '/catalog/albums/7046', 404);
+});
+
 test('reports an upstream timeout for search and track pages', { timeout: 10_000 }, async (t) => {
   t.mock.method(globalThis, 'fetch', (_input, { signal }) =>
     new Promise((_resolve, reject) => {

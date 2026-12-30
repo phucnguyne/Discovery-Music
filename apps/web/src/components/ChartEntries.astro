@@ -2,6 +2,8 @@
 import type { MusicChartPage } from '@music/types';
 import AlbumCard from './AlbumCard.astro';
 import TrackRow from './TrackRow.astro';
+import { artistHref } from '../lib/artist-display';
+import { isCatalogId, withCatalogReturn } from '../lib/catalog-navigation';
 import { thumbSrc } from '../lib/format';
 import { withStorefront } from '../lib/storefront';
 
@@ -46,7 +48,7 @@ const isTracks = page.kind === 'songs';
         title={album.title}
         subtitle={album.artistName}
         artwork={album.coverUrl}
-        href={withStorefront(`/album/${encodeURIComponent(album.id)}`, country)}
+        href={isCatalogId(album.id) ? withStorefront(`/album/${album.id}`, country) : undefined}
         country={country}
       />
     </li>
@@ -55,7 +57,7 @@ const isTracks = page.kind === 'songs';
       <span class="chart-card__rank" aria-hidden="true">#{page.offset + index + 1}</span>
       <a
         class="chart-artist"
-        href={withStorefront(artist.artistId ? `/artist/${encodeURIComponent(artist.artistId)}` : `/artist/resolve?name=${encodeURIComponent(artist.name)}`, country)}
+        href={withCatalogReturn(artistHref(artist.name, artist.artistId, country), Astro.url)}
       >
         <img src={thumbSrc(artist.artwork || '/logo-mark.svg', 400)} alt="" width="200" height="200" loading="lazy" decoding="async" />
         <span class="chart-artist__name">{artist.name}</span>

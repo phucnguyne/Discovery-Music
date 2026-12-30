@@ -1,6 +1,8 @@
 ---
 import { catalogApi } from '../../lib/catalog-api.server';
 import { MusicApiError } from '@music/api-client';
+import { catalogReturn, isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
+import TopBar from '../../components/TopBar.astro';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 import CatalogRetry from '../../components/CatalogRetry.astro';
 import Layout from '../../layouts/Layout.astro';
@@ -8,14 +10,17 @@ import Layout from '../../layouts/Layout.astro';
 const api = catalogApi(Astro.response.headers);
 const country = readStorefront(Astro.url.searchParams.get('country'));
 const name = Astro.url.searchParams.get('name')?.trim() ?? '';
-if (!name) return Astro.redirect('/404');
+if (!name || name.length > 200) return Astro.redirect('/search');
+const back = catalogReturn(Astro.url, '/search');
 
 let destination: string | undefined;
 try {
   const artist = await api.resolveArtist(name, country);
-  destination = withStorefront(`/artist/${encodeURIComponent(artist.id)}`, country);
+  destination = isCatalogId(artist.id)
+    ? withCatalogReturn(withStorefront(`/artist/${artist.id}`, country), back.href)
+    : `/search?${new URLSearchParams({ q: name })}`;
 } catch (error) {
-  if (error instanceof MusicApiError && error.status === 404) {
+  if (error instanceof MusicApiError && (error.status === 404 || error.status === 400)) {
     destination = `/search?q=${encodeURIComponent(name)}`;
   }
 }
@@ -24,5 +29,6 @@ Astro.response.status = 503;
 ---
 
 <Layout title="Artist temporarily unavailable" noindex>
+  <TopBar title="Artist temporarily unavailable" backHref={back.href} backLabel={back.label} />
   <CatalogRetry message="We couldn’t look up this artist right now." />
 </Layout>

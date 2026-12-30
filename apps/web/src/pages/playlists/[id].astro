@@ -4,12 +4,13 @@ import TopBar from '../../components/TopBar.astro';
 import PlaylistDetailView from '../../components/react/PlaylistDetailView';
 
 const { id } = Astro.params;
-if (!id) return Astro.redirect('/playlists');
+const valid = !!id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+if (!valid) Astro.response.status = 404;
 ---
 
 <Layout title="Playlist" description="View and manage a personal music playlist." noindex>
-  <TopBar eyebrow="Playlist" title="" />
+  <TopBar eyebrow={valid ? 'Playlist' : undefined} title={valid ? undefined : 'Playlist not found'} backHref="/playlists" backLabel="playlists" />
   <section class="section">
-    <PlaylistDetailView client:load playlistId={id} />
+    {valid && id ? <PlaylistDetailView client:load playlistId={id} /> : <p class="empty-state">This playlist link is unavailable.</p>}
   </section>
 </Layout>

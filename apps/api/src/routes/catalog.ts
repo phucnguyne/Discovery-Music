@@ -407,7 +407,8 @@ catalog.get('/albums/:id', async (c) => {
   if (!country.success) return c.json(fail('invalid country code'), 400);
   const result = await cachedSource(`album:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupAlbum(id, 200, country.data));
 
-  if (!result) return c.json(fail('album not found'), 404);
+  if (result === null) return catalogUnavailable(c);
+  if (result === undefined) return c.json(fail('album not found'), 404);
   setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-albums', `album-${id}`]);
   return c.json(ok(result));
 });

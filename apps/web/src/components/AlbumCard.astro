@@ -1,6 +1,7 @@
 ---
 import VinylArt from './VinylArt.astro';
 import ArtistCredits from './ArtistCredits.astro';
+import { withCatalogReturn } from '../lib/catalog-navigation';
 
 interface Props {
   title: string;
@@ -21,7 +22,8 @@ interface Props {
   };
 }
 
-const { title, subtitle, artwork, artistId, country, href, playable } = Astro.props;
+const { title, subtitle, artwork, artistId, country, href: destination, playable } = Astro.props;
+const href = destination && withCatalogReturn(destination, Astro.url);
 const cardId = `card-${Math.random().toString(36).slice(2, 9)}`;
 const isExternal = href?.startsWith('http');
 ---

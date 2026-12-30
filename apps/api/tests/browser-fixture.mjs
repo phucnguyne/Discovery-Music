@@ -29,6 +29,7 @@ const album = {
   wrapperType: 'collection', collectionId: 601, artistId: 501,
   collectionName: 'Fixture Album', artistName: artists[0].artistName, artworkUrl100: coverUrl,
 };
+const compilation = { ...album, collectionId: 602, collectionName: 'Fixture Collection', artistId: 999, artistName: 'Various Artists' };
 const { applyMigrations } = await import('../src/db/migrations.ts');
 await applyMigrations();
 const { default: app } = await import('../src/index.ts');
@@ -41,17 +42,21 @@ globalThis.fetch = async (input, options) => {
   if (url.hostname === 'rss.marketingtools.apple.com') {
     return Response.json({ feed: { results: url.pathname.endsWith('/songs.json')
       ? songs.map((song) => ({ id: String(song.trackId), name: song.trackName, artistName: song.artistName, artworkUrl100: coverUrl }))
-      : [{ id: '601', name: album.collectionName, artistName: album.artistName, artworkUrl100: coverUrl }] } });
+      : [album, compilation].map((item) => ({
+          id: String(item.collectionId), name: item.collectionName, artistName: item.artistName, artworkUrl100: coverUrl,
+        })) } });
   }
   if (url.hostname !== 'itunes.apple.com') return realFetch(input, options);
   if (url.pathname.includes('/genres')) return Response.json({ 34: { subgenres: { 14: { name: 'Pop' } } } });
   if (url.pathname === '/search') {
     const covers = url.searchParams.get('term')?.toLowerCase() === 'fixture';
     const selectedSongs = songs.slice(0, Number(url.searchParams.get('limit'))).map((song) => covers ? song : { ...song, artworkUrl100: undefined });
-    return Response.json({ results: entity === 'musicArtist' ? artists : entity === 'album' ? [] : selectedSongs });
+    return Response.json({ results: entity === 'musicArtist' ? artists : entity === 'album' ? [album] : selectedSongs });
   }
 
   const ids = url.searchParams.get('id')?.split(',') ?? [];
+  if (entity === 'song' && ids.includes('601')) return Response.json({ results: [album, ...songs] });
+  if (entity === 'song' && ids.includes('602')) return Response.json({ results: [compilation] });
   const results = entity === 'musicArtist' ? artists.filter((artist) => ids.includes(String(artist.artistId)))
     : entity === 'album' ? ids.includes('501') ? [album] : []
     : entity === 'song' ? songs

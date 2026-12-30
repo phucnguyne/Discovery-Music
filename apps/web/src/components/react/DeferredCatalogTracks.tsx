@@ -4,8 +4,8 @@ import { api } from '../../lib/api';
 import SearchTracks from './SearchTracks';
 
 type Source =
-  | { kind: 'genre'; slug: string; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean }
-  | { kind: 'artist'; id: string; sort: ArtistTrackSort; country?: string; moreHref?: string };
+  | { kind: 'genre'; slug: string; returnTo: string; tracks: Track[]; hasMore: boolean; tracksAvailable?: boolean }
+  | { kind: 'artist'; id: string; sort: ArtistTrackSort; country?: string; returnTo: string; moreHref?: string };
 
 type TrackPage = { tracks: Track[]; hasMore: boolean };
 type LoadState = { status: 'loading' | 'error' } | { status: 'ready'; page: TrackPage };
@@ -61,6 +61,7 @@ export default function DeferredCatalogTracks({ source }: { source: Source }) {
         <SearchTracks
           {...pagination}
           heading={heading}
+          returnTo={source.returnTo}
           initialTracks={page.tracks}
           hasMore={page.hasMore}
           syncFavoritesOnRender={!hasInitialCatalog}

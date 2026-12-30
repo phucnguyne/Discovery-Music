@@ -11,6 +11,7 @@ import { catalogApi } from '../../lib/catalog-api.server';
 import { setPublicCatalogCache } from '../../lib/cache';
 import { MusicApiError } from '@music/api-client';
 import { ARTIST_TRACK_SORTS, type ArtistTrackSort } from '@music/types';
+import { catalogReturn, isCatalogId } from '../../lib/catalog-navigation';
 import { readStorefront, withStorefront } from '../../lib/storefront';
 
 export const prerender = false;
@@ -19,7 +20,6 @@ const api = catalogApi(Astro.response.headers);
 
 const { id } = Astro.params;
 const country = readStorefront(Astro.url.searchParams.get('country'));
-if (!id) return Astro.redirect('/404');
 
 const sortLabels: Record<ArtistTrackSort, string> = {
   popular: 'Most played on Apple Music',
@@ -30,15 +30,16 @@ const sortLabels: Record<ArtistTrackSort, string> = {
 const requestedSort = Astro.url.searchParams.get('sort');
 const sort = ARTIST_TRACK_SORTS.find((value) => value === requestedSort) ?? 'popular';
 
-let profile: Awaited<ReturnType<typeof api.artistProfile>> | null = null;
-try {
-  profile = await api.artistProfile(id, country);
-} catch (err) {
-  if (err instanceof MusicApiError && (err.status === 400 || err.status === 404)) {
-    return Astro.redirect('/404');
+let profile: Awaited<ReturnType<typeof api.artistProfile>> | undefined;
+let missing = !isCatalogId(id);
+if (isCatalogId(id)) {
+  try {
+    profile = await api.artistProfile(id, country);
+  } catch (error) {
+    missing = error instanceof MusicApiError && (error.status === 400 || error.status === 404);
   }
-  Astro.response.status = 503;
 }
+if (!profile) Astro.response.status = missing ? 404 : 503;
 
 const { artist, albums = [] } = profile ?? {};
 const albumsAvailable = profile?.albumsAvailable !== false;
@@ -48,21 +49,18 @@ if (artist && albumsAvailable) {
   Astro.response.headers.set('Cache-Control', 'no-store');
 }
 const featureArt = albums[0]?.coverUrl || '/favicon.svg';
-const searchQuery = Astro.url.searchParams.get('from') === 'search'
-  ? Astro.url.searchParams.get('q')?.trim()
-  : undefined;
-const artistBackHref = searchQuery ? `/search?q=${encodeURIComponent(searchQuery)}` : undefined;
+const back = catalogReturn(Astro.url);
+const title = artist?.name ?? (missing ? 'Artist not found' : 'Artist temporarily unavailable');
+const returnTo = Astro.url.pathname + Astro.url.search;
 const moreSongs = new URL(Astro.url);
 moreSongs.searchParams.set('sort', 'recent');
-const albumHref = (albumId: string) =>
-  withStorefront(`/album/${albumId}?from=artist${searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ''}`, country);
 ---
 
 <Layout
-  title={artist ? `${artist.name} artist` : 'Artist temporarily unavailable'}
+  title={artist ? `${artist.name} artist` : title} noindex={!artist}
   description={artist ? `Explore ${artist.name}’s top tracks, albums and music previews on Discovery Music.` : undefined}
 >
-  <TopBar eyebrow="Artist" title={artist?.name ?? 'Artist temporarily unavailable'} backHref={artistBackHref} backLabel="search" />
+  <TopBar eyebrow="Artist" title={title} backHref={back.href} backLabel={back.label} />
 
   {artist ? <>
   <section class="artist-hero">
@@ -79,7 +77,7 @@ const albumHref = (albumId: string) =>
   </section>
 
   <form class="artist-sort" action={Astro.url.pathname} method="get">
-    {searchQuery && <><input type="hidden" name="from" value="search" /><input type="hidden" name="q" value={searchQuery} /></>}
+    {back.href !== '/' && <input type="hidden" name="back" value={back.href} />}
     {country && <input type="hidden" name="country" value={country} />}
     <label for="artist-track-sort">Sort tracks</label>
     <select id="artist-track-sort" name="sort" data-artist-sort>
@@ -88,7 +86,7 @@ const albumHref = (albumId: string) =>
     <noscript><button class="pill" type="submit">Sort</button></noscript>
   </form>
 
-  <DeferredCatalogTracks client:load source={{ kind: 'artist', id: artist.id, sort, country, moreHref: sort === 'popular' ? moreSongs.pathname + moreSongs.search : undefined }} />
+  <DeferredCatalogTracks client:load source={{ kind: 'artist', id: artist.id, sort, country, returnTo, moreHref: sort === 'popular' ? moreSongs.pathname + moreSongs.search : undefined }} />
 
   <section class="section">
     <SectionHeader title="Albums" />
@@ -98,7 +96,7 @@ const albumHref = (albumId: string) =>
       ) : albums.length > 0 ? (
         <div class="grid-cards">
           {albums.map((a) => (
-            <AlbumCard title={a.title} subtitle={a.artistName} artwork={a.coverUrl} href={albumHref(a.id)} />
+            <AlbumCard title={a.title} subtitle={a.artistName} artwork={a.coverUrl} artistId={a.artistId} country={country} href={isCatalogId(a.id) ? withStorefront(`/album/${a.id}`, country) : undefined} />
           ))}
         </div>
       ) : (
@@ -106,7 +104,9 @@ const albumHref = (albumId: string) =>
       )
     }
   </section>
-  </> : <CatalogRetry message="We couldn’t load this artist right now." />}
+  </> : missing
+    ? <p class="empty-state">This artist is unavailable in the selected catalog.</p>
+    : <CatalogRetry message="We couldn’t load this artist right now." />}
 </Layout>
 
 <script>
