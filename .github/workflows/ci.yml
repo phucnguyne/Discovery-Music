@@ -41,6 +41,8 @@ jobs:
         run: pnpm typecheck
       - name: Build
         run: pnpm build
+      - name: Test queue ranking and validation rules
+        run: pnpm test:unit
       - name: Migrate PGlite and test API flows
         run: pnpm test:integration
       - name: Install Chromium

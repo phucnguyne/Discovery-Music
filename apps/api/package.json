@@ -11,6 +11,7 @@
     "build": "pnpm run typecheck && node scripts/build.mjs",
     "start": "tsx src/server.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:unit": "node --import tsx --test tests/*.unit.mjs",
     "test:integration": "node --import tsx --test tests/*.test.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
