@@ -287,7 +287,6 @@ p {
 .avatar-picker__choices button { padding: 3px; border: 2px solid transparent; border-radius: 999px; }
 .avatar-picker__choices button[aria-pressed="true"] { border-color: var(--amber); }
 .avatar-picker__choices .profile-avatar { width: 38px; height: 38px; border-radius: 50%; }
-.avatar-picker > .pill { justify-self: start; }
 
 .eyebrow, .topbar__eyebrow, .account-hero__eyebrow, .account-section-head__eyebrow,
 .profile-hero__eyebrow, .profile-section-head__eyebrow, .hero__eyebrow, .auth-card__eyebrow {
