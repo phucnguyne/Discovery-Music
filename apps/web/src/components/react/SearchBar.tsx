@@ -4,6 +4,8 @@ import type { SearchSuggestions, Track } from '@music/types';
 import { dispatchPlayTrack } from '../../lib/events';
 import { api } from '../../lib/api';
 import { thumbSrc } from '../../lib/format';
+import { clearSearches, recentSearches, rememberSearch, subscribeSearches } from '../../lib/search-history.client';
+import { playableTrack } from '../../lib/play-queue';
 import { resolveArtistArtwork } from '../../lib/artist-artwork.client';
 
 interface Props {
@@ -12,6 +14,7 @@ interface Props {
 }
 
 export default function SearchBar({ resultsPath = '/search', placeholder = 'Search songs, artists…' }: Props) {
+  const [history, setHistory] = useState<string[]>([]);
   const [term, setTerm] = useState('');
   const [results, setResults] = useState<SearchSuggestions | null>(null);
   const [open, setOpen] = useState(false);
@@ -26,6 +29,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
   const artists = results?.artists ?? [];
   const tracks = results?.tracks ?? [];
   const resultsHref = `${resultsPath}?q=${encodeURIComponent(query)}`;
+  const showHistory = open && !query && history.length > 0;
   const expanded = open && artists.length + tracks.length > 0;
   const optionId = (index: number) => `${listId}-${index}`;
 
@@ -71,46 +75,43 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
     return () => document.removeEventListener('astro:before-swap', close);
   }, []);
 
+  useEffect(() => {
+    const refresh = () => setHistory(recentSearches());
+    refresh();
+    return subscribeSearches(refresh);
+  }, []);
+
   function handleKeys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && open) {
       event.preventDefault();
       setOpen(false);
       setActiveIndex(-1);
-    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && artists.length + tracks.length > 0) {
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && (showHistory || artists.length + tracks.length > 0)) {
       event.preventDefault();
-      const count = artists.length + tracks.length + 1;
+      const count = showHistory ? history.length : artists.length + tracks.length + 1;
       const direction = event.key === 'ArrowDown' ? 1 : -1;
       const next = activeIndex < 0 && direction < 0 ? count - 1 : (activeIndex + direction + count) % count;
       setActiveIndex(next);
       setOpen(true);
       requestAnimationFrame(() => list.current?.querySelectorAll('[role="option"]')[next]?.scrollIntoView({ block: 'nearest' }));
-    } else if (event.key === 'Enter' && query) {
+    } else if (event.key === 'Enter' && (query || showHistory)) {
       event.preventDefault();
-      const option = expanded && activeIndex >= 0
+      const option = (expanded || showHistory) && activeIndex >= 0
         ? list.current?.querySelectorAll<HTMLElement>('[role="option"]')[activeIndex]
         : null;
       if (option) option.click();
-      else void navigate(resultsHref);
+      else if (query) { rememberSearch(query); void navigate(resultsHref); }
     }
   }
 
   function play(track: Track) {
     if (!track.previewUrl) return;
-    const queue = tracks.flatMap((item) => item.previewUrl ? [{
-      id: item.id,
-      title: item.title,
-      artist: item.artistName,
-      album: item.albumTitle,
-      artwork: item.coverUrl,
-      previewUrl: item.previewUrl,
-      durationMs: item.durationMs,
-      artistId: item.artistId,
-      genre: item.genre,
-    }] : []);
+    const queue = tracks.filter((item) => item.previewUrl).map((item) => playableTrack(item));
     const queueIndex = queue.findIndex((item) => item.id === track.id);
     const selected = queue[queueIndex];
     if (!selected) return;
+    rememberSearch(query);
     dispatchPlayTrack({ ...selected, queue, queueIndex });
     setOpen(false);
     setActiveIndex(-1);
@@ -145,9 +146,9 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
         onKeyDown={handleKeys}
         aria-label="Search songs and artists"
         aria-autocomplete="list"
-        aria-expanded={expanded}
-        aria-controls={expanded ? listId : undefined}
-        aria-activedescendant={expanded && activeIndex >= 0 ? optionId(activeIndex) : undefined}
+        aria-expanded={expanded || showHistory}
+        aria-controls={expanded || showHistory ? listId : undefined}
+        aria-activedescendant={(expanded || showHistory) && activeIndex >= 0 ? optionId(activeIndex) : undefined}
       />
       {loading && <span className="searchbar__spinner" aria-hidden="true" />}
       {term && <button className="searchbar__clear" type="button" aria-label="Clear search" onClick={() => {
@@ -165,6 +166,24 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
         </div>
       )}
 
+      {showHistory && <div className="searchbar__results">
+        <div className="searchbar__history-head">
+          <strong>Recent searches</strong>
+          <button type="button" onClick={() => { setActiveIndex(-1); clearSearches(); input.current?.focus(); }}>
+            Clear all searches
+          </button>
+        </div>
+        <div ref={list} id={listId} role="listbox" aria-label="Recent searches">
+          {history.map((previous, index) => (
+            <a key={previous} role="option" id={optionId(index)} aria-selected={activeIndex === index}
+              href={`${resultsPath}?q=${encodeURIComponent(previous)}`}
+              onClick={() => { rememberSearch(previous); setTerm(previous); }}>
+              <span className="searchbar__results-title">{previous}</span>
+            </a>
+          ))}
+        </div>
+      </div>}
+
       {expanded && (
         <div ref={list} className="searchbar__results" id={listId} role="listbox" aria-label="Search suggestions">
           {artists.length > 0 && (
@@ -172,7 +191,7 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
               <p className="searchbar__group" aria-hidden="true">Artists</p>
               {artists.map((artist, index) => (
                 <a key={artist.id} role="option" id={optionId(index)} aria-selected={activeIndex === index}
-                  tabIndex={-1} href={`/artist/${artist.id}?from=search&q=${encodeURIComponent(query)}`}>
+                  tabIndex={-1} onClick={() => rememberSearch(query)} href={`/artist/${artist.id}?from=search&q=${encodeURIComponent(query)}`}>
                   <span className="searchbar__avatar" aria-hidden="true">
                     {artist.name.slice(0, 1)}
                     {artist.coverUrl && <img src={thumbSrc(artist.coverUrl)} alt="" width={34} height={34}
@@ -205,18 +224,21 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
                 };
                 return track.previewUrl
                   ? <button key={track.id} type="button" {...option} onClick={() => play(track)} aria-label={`Play preview: ${track.title} by ${track.artistName}`}>{content}<span aria-hidden="true">▶</span></button>
-                  : <a key={track.id} {...option} href={`/track/${track.id}`}>{content}</a>;
+                  : <a key={track.id} {...option} href={`/track/${track.id}`} onClick={() => rememberSearch(query)}>{content}</a>;
               })}
             </div>
           )}
           <a className="searchbar__see-all" role="option" id={optionId(artists.length + tracks.length)}
-            aria-selected={activeIndex === artists.length + tracks.length} tabIndex={-1} href={resultsHref}>
+            aria-selected={activeIndex === artists.length + tracks.length} tabIndex={-1} href={resultsHref} onClick={() => rememberSearch(query)}>
             See all results for “{query}”
           </a>
         </div>
       )}
 
       <style>{`
+        .searchbar__history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; font-size: .8rem; }
+        .searchbar__history-head button { width: auto; color: var(--amber); padding: 4px; font-size: .75rem; }
+        .searchbar__history-head button:hover { text-decoration: underline; }
         .searchbar { position: relative; width: 100%; max-width: 420px; }
         .searchbar__icon { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--ash-dim); pointer-events: none; }
         .searchbar input {

@@ -16,7 +16,7 @@ import {
   musicChartQuerySchema,
 } from '@music/validation';
 import { CACHE_TTL_MS, catalogCacheDirectives, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
-import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, relatedCatalogTracks, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
 import { cachedCatalogSnapshot, cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
 import { settleCatalogSections } from '../lib/catalog-sections.js';
 import { genreCatalogPage } from '../lib/genre-catalog.js';
@@ -216,6 +216,23 @@ catalog.get('/tracks/:id', async (c) => {
 
   setCacheHeader(c, CACHE_TTL_MS.artist, ['catalog-tracks', `track-${id}`]);
   return c.json(ok(track));
+});
+
+catalog.get('/tracks/:id/related', async (c) => {
+  const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
+  const country = storefrontQuerySchema.safeParse(c.req.query('country'));
+  if (!parsed.success || !country.success) return c.json(fail('invalid song or storefront'), 400);
+  const { id } = parsed.data;
+  const tracks = await cachedSource(`track:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id], country.data));
+  if (!tracks) return catalogUnavailable(c);
+  const seed = tracks.find((track) => track.id === id);
+  if (!seed) return c.json(fail('track not found'), 404);
+
+  const related = await relatedCatalogTracks(seed, country.data);
+  if (!related) return catalogUnavailable(c);
+  if (related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
+  else c.header('Cache-Control', 'no-store');
+  return c.json(ok({ seed, tracks: related.tracks }));
 });
 
 catalog.get('/genres', async (c) => {

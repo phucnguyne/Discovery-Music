@@ -38,5 +38,5 @@ export function timeAgo(iso: string): string {
  * iTunes `/{W}x{H}bb.` pattern. */
 export function thumbSrc(url: string, size = 100): string {
   if (!url) return url;
-  return url.replace(/\/\d+x\d+bb\.(jpg|png)/, `/${size}x${size}bb.$1`);
+  return url.replace(/\/\d+x\d+bb\.(jpe?g|png|webp)/, `/${size}x${size}bb.$1`);
 }

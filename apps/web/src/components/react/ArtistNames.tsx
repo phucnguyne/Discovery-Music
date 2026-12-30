@@ -3,11 +3,12 @@ import { getDisplayArtists } from '../../lib/artist-display';
 interface Props {
   name: string;
   artistId?: string;
+  country?: string;
   className?: string;
 }
 
-export default function ArtistNames({ name, artistId, className }: Props) {
-  const artists = getDisplayArtists(name, artistId);
+export default function ArtistNames({ name, artistId, country, className }: Props) {
+  const artists = getDisplayArtists(name, artistId, country);
 
   return (
     <span className={className}>

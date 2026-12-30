@@ -37,6 +37,7 @@ if (track) {
 
 const title = track?.title ?? (unavailable ? 'Track temporarily unavailable' : 'Track not found');
 const albumHref = track?.albumId ? withStorefront(`/album/${encodeURIComponent(track.albumId)}`, country) : undefined;
+if (albumHref && Astro.url.searchParams.get('open') === 'album') return Astro.redirect(albumHref);
 const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durationMs && formatDuration(track.durationMs)].filter(Boolean) : [];
 ---
 
@@ -59,9 +60,24 @@ const facts = track ? [track.genre, releaseYear(track.releaseDate), track.durati
       ? <CatalogRetry message="The music catalog is temporarily unavailable." />
       : <p class="empty-state" role="status">This track is not in the catalog.</p>
   )}
+  {track && <section class="section" id="credits" aria-labelledby="track-credits-heading">
+    <h2 id="track-credits-heading">Track credits</h2>
+    <dl class="credit-list">
+      <div><dt>Performing artist</dt><dd><ArtistCredits name={track.artistName} artistId={track.artistId} country={country} /></dd></div>
+      {track.albumTitle && <div><dt>Album</dt><dd>{albumHref ? <a href={albumHref}>{track.albumTitle}</a> : track.albumTitle}</dd></div>}
+      {track.releaseDate && <div><dt>Release year</dt><dd>{releaseYear(track.releaseDate)}</dd></div>}
+    </dl>
+    <a class="pill" href={withStorefront(`/radio/${encodeURIComponent(track.id)}`, country)}>Go to song radio →</a>
+  </section>}
 </Layout>
 
 <style>
+  .credit-list { display: grid; gap: 10px; margin: 16px 0; }
+  .credit-list > div { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .credit-list dt { color: var(--ash); min-width: 130px; }
+  .credit-list dd { margin: 0; }
+  #credits { scroll-margin-top: 20px; }
+
   .track-detail {
     display: flex;
     align-items: center;

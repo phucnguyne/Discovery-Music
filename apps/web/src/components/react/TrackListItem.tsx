@@ -107,6 +107,7 @@ export default function TrackListItem({
           data-title={track.title}
           data-artist={track.artistName}
           data-album={track.albumTitle ?? ''}
+          data-album-id={track.albumId ?? ''}
           data-artwork={track.coverUrl}
           data-preview={track.previewUrl}
           data-duration={track.durationMs ?? ''}

@@ -81,7 +81,8 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
 <style>
   .sidebar {
     background: var(--sb-bg);
-    border-right: 1px solid var(--sb-line);
+    border: 1px solid var(--sb-line);
+    border-radius: var(--radius-l);
     padding: 26px 20px 22px;
     display: flex;
     flex-direction: column;
@@ -219,8 +220,7 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path.startsWit
       height: auto;
       max-height: none;
       overflow: visible;
-      border-right: none;
-      border-bottom: 1px solid var(--sb-line);
+      padding: 14px 16px;
     }
     .nav {
       overflow: visible;

@@ -100,6 +100,7 @@ export default function SearchTracks({
             </div>
             <div className="track-row__stat">
               <span className="track-row__duration">{formatDuration(track.durationMs)}</span>
+
             </div>
 
             <button
@@ -165,6 +166,8 @@ export default function SearchTracks({
                 data-title={track.title}
                 data-artist={track.artistName}
                 data-album={track.albumTitle ?? ''}
+                data-album-id={track.albumId ?? ''}
+                data-country={artistCountry ?? ''}
                 data-artwork={track.coverUrl}
                 data-preview={track.previewUrl}
                 data-duration={track.durationMs ?? ''}

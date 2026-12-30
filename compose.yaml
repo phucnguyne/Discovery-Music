@@ -1,6 +1,7 @@
 services:
   api:
     image: discovery-music-api:demo
+    restart: unless-stopped
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -19,6 +20,7 @@ services:
 
   web:
     image: discovery-music-web:demo
+    restart: unless-stopped
     build:
       context: .
       dockerfile: apps/web/Dockerfile

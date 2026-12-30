@@ -37,6 +37,7 @@ const artists = track ? getDisplayArtists(track.artistName, track.artistId) : []
               data-title={track.title}
               data-artist={track.artistName}
               data-album={track.albumTitle ?? ''}
+              data-album-id={track.albumId ?? ''}
               data-artwork={artwork}
               data-preview={track.previewUrl}
               data-duration={track.durationMs ?? ''}

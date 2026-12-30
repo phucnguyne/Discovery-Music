@@ -1,0 +1,39 @@
+---
+import { MusicApiError } from '@music/api-client';
+import Layout from '../../layouts/Layout.astro';
+import TopBar from '../../components/TopBar.astro';
+import TrackRow from '../../components/TrackRow.astro';
+import CatalogRetry from '../../components/CatalogRetry.astro';
+import { catalogApi } from '../../lib/catalog-api.server';
+import { setPublicCatalogCache } from '../../lib/cache';
+import { readStorefront, withStorefront } from '../../lib/storefront';
+
+const api = catalogApi(Astro.response.headers, 5_000);
+const id = Astro.params.id ?? '';
+const country = readStorefront(Astro.url.searchParams.get('country'));
+let radio: Awaited<ReturnType<typeof api.relatedTracks>> | undefined;
+try {
+  radio = await api.relatedTracks(id, country);
+  setPublicCatalogCache(Astro.response.headers, 900, ['catalog-tracks', `track-${id}`]);
+} catch (error) {
+  Astro.response.status = error instanceof MusicApiError && (error.status === 400 || error.status === 404) ? 404 : 503;
+  Astro.response.headers.set('Cache-Control', 'no-store');
+}
+
+const title = radio ? `${radio.seed.title} radio` : 'Song radio';
+const tracks = radio ? [radio.seed, ...radio.tracks] : [];
+---
+
+<Layout title={title} noindex={!radio}>
+  <TopBar title={title} eyebrow="Song radio" backHref={withStorefront(`/track/${encodeURIComponent(id)}`, country)} backLabel="song" />
+  {radio ? <section class="section" aria-label="Songs in this radio">
+    <div class="track-list">
+      {tracks.map((track, index) => (
+        <TrackRow index={index + 1} title={track.title} artist={track.artistName} artistId={track.artistId}
+          album={track.albumTitle} albumId={track.albumId} artwork={track.coverUrl} trackId={track.id}
+          previewUrl={track.previewUrl} durationMs={track.durationMs} genre={track.genre} country={country} />
+      ))}
+    </div>
+    {!radio.tracks.length && <p class="empty-state">No related previews are available for this song.</p>}
+  </section> : Astro.response.status === 404 ? <p class="empty-state">Song not found.</p> : <CatalogRetry message="Could not load song radio." />}
+</Layout>

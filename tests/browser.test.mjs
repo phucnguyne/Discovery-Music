@@ -249,6 +249,72 @@ test('uploads an avatar and removes a song from personal listening history', asy
   await page.getByText(/Nothing played yet/).waitFor();
 });
 
+test('fills the queue from a song, changes artwork cleanly and opens radio and compact controls', async (t) => {
+  const page = await openPage(t);
+  await page.addInitScript(() => { Object.defineProperty(window, 'documentPictureInPicture', { value: undefined }); });
+  let finishImage;
+  const imagePending = new Promise((resolve) => { finishImage = resolve; });
+  t.after(finishImage);
+  await page.route('**/fixture/cover.png?song=1002', async (route) => {
+    await imagePending;
+    await route.continue();
+  });
+  await page.goto(`${web}/radio/1000`);
+  await page.getByRole('heading', { name: 'Fixture Song 1 radio' }).waitFor();
+  const start = page.getByRole('region', { name: 'Songs in this radio' }).locator('[data-play-button][data-track-id="1000"]');
+  // Start from one searched preview so related tracks must come from the API.
+  const search = page.getByRole('combobox', { name: 'Search songs and artists' });
+  await start.waitFor();
+  await search.fill('fixture');
+  const suggestion = page.getByRole('option', { name: /Play preview: Fixture Song 1 by/ });
+  const related = page.waitForResponse((response) => new URL(response.url()).pathname === '/catalog/tracks/1000/related');
+  await suggestion.click();
+  assert.equal((await related).status(), 200);
+  const player = page.locator('.player');
+  await player.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Next in queue' }).waitFor();
+  await player.getByRole('button', { name: 'Open queue' }).click();
+  const queue = page.getByRole('dialog', { name: 'Queue' });
+  await queue.getByText('Fixture Song 6', { exact: true }).waitFor();
+  await queue.getByLabel('More options for Fixture Song 2', { exact: true }).click();
+  assert.equal(await queue.getByRole('link', { name: 'Go to song radio' }).getAttribute('href'), '/radio/1001');
+  assert.equal(await queue.getByRole('link', { name: 'Go to album' }).getAttribute('href'), '/album/601');
+  await queue.getByRole('button', { name: 'Remove from queue' }).click();
+  assert.equal(await queue.getByText('Fixture Song 2', { exact: true }).count(), 0);
+  await queue.getByRole('button', { name: 'Close queue' }).click();
+  await player.getByRole('button', { name: 'Next track' }).click();
+  await player.getByText('Fixture Song 3', { exact: true }).waitFor();
+  const art = player.locator('.player__art img');
+  assert.match(await art.getAttribute('src'), /song=1002/);
+  assert.equal(await art.getAttribute('data-loaded'), 'false');
+  finishImage();
+  await player.locator('.player__art img[data-loaded="true"]').waitFor();
+  await player.getByRole('button', { name: 'Open miniplayer' }).click();
+  await page.locator('.player--mini').waitFor();
+  await player.getByRole('button', { name: 'Restore player' }).click();
+  await player.getByRole('button', { name: 'Enter fullscreen' }).click();
+  await page.locator('.player--expanded').waitFor();
+  await player.getByRole('button', { name: 'Exit fullscreen' }).click();
+  await page.locator('.player--expanded').waitFor({ state: 'hidden' });
+});
+
+test('remembers completed searches on this browser and clears them', async (t) => {
+  const page = await openPage(t);
+  await page.goto(`${web}/search`);
+  const input = page.getByRole('combobox', { name: 'Search songs and artists' });
+  await input.fill('Sơn Tùng');
+  await input.press('Enter');
+  await page.waitForURL(/\/search\?q=/);
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+  const recent = page.getByRole('listbox', { name: 'Recent searches' });
+  await recent.getByRole('option', { name: 'Sơn Tùng' }).waitFor();
+  await page.getByRole('button', { name: 'Clear all searches' }).click();
+  await recent.waitFor({ state: 'hidden' });
+  await page.reload();
+  await input.focus();
+  assert.equal(await recent.count(), 0);
+});
+
 test('honors an early Play click, keeps seek time when paused and preserves the player', async (t) => {
   const page = await openPage(t);
   let releaseScripts;
