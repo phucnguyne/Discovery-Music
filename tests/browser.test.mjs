@@ -460,6 +460,74 @@ test('fills the queue from a song, changes artwork cleanly and opens radio and c
   await page.locator('.player--expanded').waitFor({ state: 'hidden' });
 });
 
+test('opens only one track options menu without shifting the queue and saves the current song', async (t) => {
+  const page = await openPage(t);
+  const credentials = { email: 'player-options@example.test', password: 'browser-password-2026' };
+  assert.equal((await page.request.post(`${api}/auth/signup`, {
+    data: { ...credentials, displayName: 'Player Listener' },
+  })).status(), 201);
+  assert.equal((await page.request.post(`${web}/api/auth/login`, { data: credentials })).status(), 200);
+  assert.equal((await page.request.post(`${web}/api/me/playlists`, {
+    data: { name: 'Player favorites', track: { trackId: '1001', title: 'Fixture Song 2', artistId: '501', artistName: 'Sơn Tùng Fixture' } },
+  })).status(), 201);
+
+  await page.goto(`${web}/charts?country=vn`);
+  await page.locator('[data-play-button][data-track-id="1000"]').first().click();
+  const player = page.locator('.player');
+  await player.getByRole('button', { name: 'Pause', exact: true }).click();
+  await player.getByRole('button', { name: 'Open queue' }).click();
+  const queue = page.getByRole('dialog', { name: 'Queue' });
+  const second = queue.getByRole('button', { name: 'More options for Fixture Discovery 1', exact: true });
+  const third = queue.getByRole('button', { name: 'More options for Fixture Discovery 2', exact: true });
+  const secondMenu = queue.getByRole('group', { name: 'Actions for Fixture Discovery 1' });
+  const thirdMenu = queue.getByRole('group', { name: 'Actions for Fixture Discovery 2' });
+  await third.waitFor();
+  assert.equal(await queue.locator('.queue-row').first().getByText('Fixture Discovery 1', { exact: true }).count(), 1);
+  const thirdRow = third.locator('xpath=..');
+  const rowBefore = await thirdRow.boundingBox();
+  await second.click();
+  await secondMenu.waitFor();
+  assert.deepEqual(await thirdRow.boundingBox(), rowBefore);
+  assert.equal(await secondMenu.getByRole('button', { name: 'Remove from queue' }).count(), 1);
+  await third.click();
+  await thirdMenu.waitFor();
+  await secondMenu.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Escape');
+  await thirdMenu.waitFor({ state: 'hidden' });
+  assert.equal(await queue.isVisible(), true);
+
+  await second.click();
+  await secondMenu.waitFor();
+  const current = player.getByRole('button', { name: 'More options for Fixture Song 1', exact: true });
+  const currentMenu = player.getByRole('group', { name: 'Actions for Fixture Song 1' });
+  await current.click();
+  await currentMenu.waitFor();
+  await secondMenu.waitFor({ state: 'hidden' });
+  assert.equal(await currentMenu.getByRole('button', { name: 'Remove from queue' }).count(), 0);
+  assert.ok((await currentMenu.getByRole('link', { name: 'View credits' }).getAttribute('href')).endsWith('#credits'));
+  const [saved] = await Promise.all([
+    page.waitForResponse((response) => new URL(response.url()).pathname === '/api/me/favorites'
+      && response.request().method() === 'POST'),
+    currentMenu.getByRole('button', { name: 'Add to favorite songs' }).click(),
+  ]);
+  assert.equal(saved.status(), 201);
+  assert.equal(saved.request().postDataJSON().trackId, '1000');
+
+  await queue.getByRole('button', { name: 'Close queue' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await current.click();
+  await currentMenu.waitFor();
+  const [menuBounds, buttonBounds] = await Promise.all([currentMenu.boundingBox(), current.boundingBox()]);
+  assert.ok(menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= 390);
+  assert.ok(menuBounds.y >= 0 && menuBounds.y + menuBounds.height <= buttonBounds.y);
+  await currentMenu.getByRole('button', { name: 'Add to playlist' }).click();
+  await currentMenu.waitFor({ state: 'hidden' });
+  const picker = page.locator('.atp-modal');
+  await picker.getByText(/Fixture Song 1/).waitFor();
+  await picker.getByRole('button', { name: /^Player favorites/ }).click();
+  await picker.getByText('Added ✓').waitFor();
+});
+
 test('reveals long queue titles without horizontal scrolling', async (t) => {
   const page = await openPage(t);
   await page.emulateMedia({ reducedMotion: 'no-preference' });

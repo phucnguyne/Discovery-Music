@@ -1,13 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { OPEN_QUEUE_EVENT, PLAY_QUEUE_ITEM_EVENT, dispatchAddToPlaylistRequest, type PlayTrackDetail } from '../../lib/events';
+import { OPEN_QUEUE_EVENT, PLAY_QUEUE_ITEM_EVENT, type PlayTrackDetail } from '../../lib/events';
 import { thumbSrc } from '../../lib/format';
-import { getDisplayArtists } from '../../lib/artist-display';
-import { addQueuedTrack, readInitialQueue, readQueue, removeQueuedTrack, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
-import { setTrackFavorite } from '../../lib/favorite-mutation.client';
-import { isCatalogId, withCatalogReturn } from '../../lib/catalog-navigation';
-import { withStorefront } from '../../lib/storefront';
+import { readInitialQueue, readQueue, removeQueuedTrack, subscribeQueue } from '../../lib/play-queue';
 import PlayerArtwork, { panelCoverSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
+import TrackOptions, { hasOpenTrackOptions } from './TrackOptions';
 import '../../styles/now-playing.css';
 
 export default function NowPlayingPanel() {
@@ -20,7 +17,7 @@ export default function NowPlayingPanel() {
   useEffect(() => {
     const open = () => setQueueOpen((visible) => !visible);
     const close = () => setQueueOpen(false);
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !hasOpenTrackOptions()) close(); };
     window.addEventListener(OPEN_QUEUE_EVENT, open);
     document.addEventListener('astro:before-swap', close);
     window.addEventListener('keydown', escape);
@@ -84,14 +81,6 @@ function QueueRow({ track, position, closeQueue, announce }: {
   closeQueue: () => void;
   announce: (message: string) => void;
 }) {
-  const valid = isCatalogId(track.id);
-  const id = encodeURIComponent(track.id);
-  const artist = getDisplayArtists(track.artist, track.artistId, track.country)[0];
-  const returnTo = window.location.pathname + window.location.search;
-  const link = (path: string) => withCatalogReturn(withStorefront(path, track.country), returnTo);
-  const albumHref = isCatalogId(track.albumId) ? link(`/album/${track.albumId}`)
-    : valid && track.album ? link(`/track/${id}?open=album`) : undefined;
-
   function measureTitle(button: HTMLButtonElement) {
     const title = button.querySelector<HTMLElement>('.queue-track-title');
     const text = title?.firstElementChild;
@@ -110,26 +99,10 @@ function QueueRow({ track, position, closeQueue, announce }: {
       onClick={() => window.dispatchEvent(new CustomEvent(PLAY_QUEUE_ITEM_EVENT, { detail: position }))}>
       <TrackLabel track={track} />
     </button>
-    <details className="queue-options">
-      <summary aria-label={`More options for ${track.title}`}>⋯</summary>
-      <div className="queue-options__list" onClick={(event) => event.currentTarget.closest('details')?.removeAttribute('open')}>
-        <button type="button" onClick={() => {
-          closeQueue();
-          dispatchAddToPlaylistRequest({ ...track, artistId: track.artistId ?? '' });
-        }}>Add to playlist</button>
-        <button type="button" onClick={() => {
-          void setTrackFavorite(trackSnapshot(track), true, false).then((saved) => {
-            announce(saved ? `Saved ${track.title} to favorites.` : 'Could not save this song.');
-          });
-        }}>Add to favorite songs</button>
-        <button type="button" onClick={() => { removeQueuedTrack(position); announce(`Removed ${track.title} from queue.`); }}>Remove from queue</button>
-        <button type="button" onClick={() => { addQueuedTrack(track); announce(`Added ${track.title} to the end of the queue.`); }}>Add to queue</button>
-        {valid && <a href={link(`/radio/${id}`)}>Go to song radio</a>}
-        {artist && <a href={withCatalogReturn(artist.href, returnTo)}>Go to artist</a>}
-        {albumHref && <a href={albumHref}>Go to album</a>}
-        {valid && <a href={link(`/track/${id}#credits`)}>View credits</a>}
-      </div>
-    </details>
+    <TrackOptions track={track} onAddToPlaylist={closeQueue} onRemove={() => {
+      removeQueuedTrack(position);
+      announce(`Removed ${track.title} from queue.`);
+    }} />
   </li>;
 }
 
