@@ -95,9 +95,8 @@ export default function TrackListItem({
       {playable ? (
         // Plain data-attribute button, no onClick: the global delegated
         // listener in playing-indicator.client.ts picks up ANY
-        // [data-play-button] click (framework-agnostic) and auto-builds
-        // a queue from sibling buttons inside the nearest .track-list —
-        // exactly like TrackRow.astro's play button already does.
+        // [data-play-button] click (framework-agnostic). Ordered collections
+        // opt in to queuing their other songs with data-ordered-playback.
         <button
           type="button"
           className="tli__play"

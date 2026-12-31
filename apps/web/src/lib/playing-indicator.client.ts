@@ -59,9 +59,8 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // Build a queue from sibling play buttons within the same track-list so
-  // the player's next/prev buttons are enabled (they require queue.length ≥ 2).
-  const trackList = btn.closest('.track-list');
+  // Albums, playlists and song radio opt in to their displayed order.
+  const trackList = btn.closest('[data-ordered-playback]');
   let queue: PlayTrackDetail[] | undefined;
   let queueIndex: number | undefined;
 
@@ -97,7 +96,6 @@ document.addEventListener('click', (e) => {
     genre: btn.dataset.genre || undefined,
     queue,
     queueIndex,
-    searchQuery: btn.dataset.searchQuery,
   });
 });
 

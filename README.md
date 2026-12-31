@@ -33,14 +33,14 @@ cache invalidation.
 | 🔎 **Music search** | Search songs, albums, and artists with live suggestions and a full results page |
 | ➕ **Load more** | Load 10 additional songs at a time on the search results page |
 | 📈 **Charts** | Browse ranked songs, albums, and artists by Apple Music storefront |
-| 🎸 **Genres** | Browse the API-provided genre directory, song catalogs, and listening rankings |
+| 🎸 **Genres** | Browse the API-provided genre directory and song catalogs |
 | 🎵 **Song details** | View a song's artist, album, genre, and duration |
 | 👤 **Artist profiles** | View artist details, top tracks, and albums |
 | 💿 **Album tracklists** | Open an album to browse its tracks and available previews |
 | ▶️ **Music player** | Play 30-second previews and keep playback while navigating |
 | ❤️ **Favorites** | Save songs to a personal favorites library |
 | 📂 **Playlists** | Create playlists and add or remove songs |
-| 🕘 **Listening history** | View recently played songs and use listening history for recommendations |
+| 🕘 **Listening history** | Remove songs from your recent history and view your personal most-played chart |
 | 🔐 **Accounts** | Sign up, log in, manage account details, and use secure session cookies |
 | ♿ **Accessible UI** | Keyboard focus styles, skip link, accessible controls, and screen-reader status messages |
 | 🔒 **API protections** | Input validation, rate limiting, security headers, origin checks, and request-size limits |
@@ -311,13 +311,16 @@ These routes require an authenticated session unless noted by the client:
 | PATCH | `/me` | Update display name or password |
 | POST | `/me/listening-events` | Record a play for listening history |
 | GET | `/me/listening-events?limit=50` | Get recent listening events |
+| DELETE | `/me/recently-played/:id` | Remove a song from your listening history |
+| GET | `/me/most-played` | Read your personal play counts |
+| GET | `/me/recommendations` | Discover similar songs from your listening history |
 | GET | `/me/recently-played?limit=30` | Get recently played songs |
 | GET | `/me/favorites` | List favorite songs |
 | POST | `/me/favorites` | Add a song to favorites |
 | POST | `/me/favorites/check` | Check which songs are favorites |
 | DELETE | `/me/favorites/:trackId` | Remove a favorite |
 | GET | `/me/playlists` | List playlists |
-| POST | `/me/playlists` | Create a playlist |
+| POST | `/me/playlists` | Create a playlist with its first song |
 | GET | `/me/playlists/:id` | Get playlist details and tracks |
 | DELETE | `/me/playlists/:id` | Delete a playlist |
 | POST | `/me/playlists/:id/tracks` | Add a song to a playlist |
@@ -327,11 +330,14 @@ These routes require an authenticated session unless noted by the client:
 
 ## 🧪 Validation
 
+See [TESTING.md](TESTING.md) for the QA scope, automated and manual test cases, local setup, and latest results.
+
 Run the local checks with the following commands.
 
 ```bash
 pnpm typecheck
 pnpm build
+pnpm test:unit
 pnpm test:integration
 pnpm exec playwright-core install chromium
 pnpm test:browser
@@ -423,7 +429,7 @@ sets the output directory to `dist`. The
   Replace the example IDs with the target catalog ID. Run invalidation against
   both web and API projects when refreshing a detail page and its API data.
   Tag invalidation serves stale data while the next request refreshes it.
-- Search suggestions, artist Top Songs, and genre listening ranks use React
+- Search suggestions and artist Top Songs use React
   islands. Home recommendations load when their section becomes visible.
   Account, profile, and library islands share a browser session check through
   the same-origin `/api` proxy. Personal responses use `Cache-Control: private, no-store`.

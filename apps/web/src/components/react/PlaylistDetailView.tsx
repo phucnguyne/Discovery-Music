@@ -97,7 +97,7 @@ export default function PlaylistDetailView({ playlistId }: Props) {
       {detail.tracks.length === 0 ? (
         <p className="list-status">No tracks yet — use the + button on any song to add it here.</p>
       ) : (
-        <div className="track-list">
+        <div className="track-list" data-ordered-playback>
           {detail.tracks.map((t, i) => (
             <TrackListItem
               key={t.id}

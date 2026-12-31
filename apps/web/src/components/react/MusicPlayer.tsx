@@ -7,6 +7,7 @@ import { thumbSrc } from '../../lib/format';
 import PlayerArtwork, { panelCoverSize, playerThumbnailSize } from './PlayerArtwork';
 import ArtistNames from './ArtistNames';
 import MiniPlayer from './MiniPlayer';
+import TrackOptions, { hasOpenTrackOptions } from './TrackOptions';
 import { finishQueueSearch, playableTrack, readInitialQueue, readQueue, replaceQueue, selectQueuedTrack, startQueueSearch, subscribeQueue, trackSnapshot } from '../../lib/play-queue';
 import '../../styles/player.css';
 
@@ -143,9 +144,9 @@ export default function MusicPlayer() {
     attempted.current.add(attempt);
     const controller = new AbortController();
     relatedRequest.current = controller;
-    const { revision, excludedIds, query } = startQueueSearch();
+    const { revision, excludedIds, recentArtistIds } = startQueueSearch();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
-    void api.queueRecommendations(current.id, current.country, { excludedIds, query }, signal).then(({ tracks }) => {
+    void api.queueRecommendations(current.id, current.country, { excludedIds, recentArtistIds }, signal).then(({ tracks }) => {
       finishQueueSearch(revision, tracks.map((track) => playableTrack(track, current.country)));
     }).catch(() => finishQueueSearch(revision, []));
   }, [current, autoplayNext, repeatMode, queue.length, queueIndex, searching, awaitingNext, hasNext]);
@@ -169,7 +170,7 @@ export default function MusicPlayer() {
 
   useEffect(() => {
     const exitBrowserFullscreen = () => { if (!document.fullscreenElement) setExpanded(false); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setExpanded(false); };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !hasOpenTrackOptions()) setExpanded(false); };
     document.addEventListener('fullscreenchange', exitBrowserFullscreen);
     window.addEventListener('keydown', escape);
     return () => {
@@ -430,6 +431,9 @@ export default function MusicPlayer() {
             <rect x="3" y="5" width="18" height="14" rx="2" /><rect x="12" y="11" width="6" height="5" rx="1" />
           </svg>
         </button>}
+        <TrackOptions key={current.id} track={current} placement="above" onAddToPlaylist={() => {
+          if (expanded) void toggleFullscreen();
+        }} />
       </div>
       {floatingWindow && createPortal(
         <MiniPlayer {...miniControls} closeLabel="Close miniplayer" onClose={() => floatingWindow.close()} />,

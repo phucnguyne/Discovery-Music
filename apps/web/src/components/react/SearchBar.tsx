@@ -109,12 +109,8 @@ export default function SearchBar({ resultsPath = '/search', placeholder = 'Sear
 
   function play(track: Track) {
     if (!track.previewUrl) return;
-    const queue = tracks.filter((item) => item.previewUrl).map((item) => playableTrack(item));
-    const queueIndex = queue.findIndex((item) => item.id === track.id);
-    const selected = queue[queueIndex];
-    if (!selected) return;
     rememberSearch(query);
-    dispatchPlayTrack({ ...selected, queue, queueIndex, searchQuery: query });
+    dispatchPlayTrack(playableTrack(track));
     setOpen(false);
     setActiveIndex(-1);
   }

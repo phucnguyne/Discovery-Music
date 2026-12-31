@@ -1,0 +1,38 @@
+.track-options__trigger {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 34px;
+  padding: 0;
+  border-radius: var(--radius-s);
+  color: var(--ash);
+}
+
+.track-options__trigger:is(:hover, [aria-expanded='true']) {
+  color: var(--amber);
+  background: var(--ink-raised);
+}
+
+.track-options__list {
+  display: none;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(13rem, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  color: var(--paper);
+  background: var(--ink-soft);
+  box-shadow: var(--shadow-card);
+  visibility: hidden;
+}
+
+.track-options__list:popover-open { display: grid; gap: 2px; }
+.track-options__list[data-positioned] { visibility: visible; }
+.track-options__list > :is(button, a) { text-align: left; font-size: .82rem; padding: 7px 9px; border-radius: 6px; }
+.track-options__list > :is(button, a):is(:hover, :focus-visible) { background: var(--ink-raised); }

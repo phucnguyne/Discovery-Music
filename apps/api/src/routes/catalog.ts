@@ -18,6 +18,7 @@ import {
 } from '@music/validation';
 import { CACHE_TTL_MS, catalogCacheDirectives, MAX_QUEUE_EXCLUSIONS, SOURCE_FETCHED_AT_HEADER, SOURCE_FRESH_UNTIL_HEADER } from '@music/config';
 import { artistTrackPage, catalogArtist, catalogArtistAlbums, catalogArtistProfile, favoriteChart, relatedCatalogTracks, RANKING_TTL_MS } from '../lib/catalog-ranking.js';
+import { queueCatalogTracks, type QueueRefill } from '../lib/queue-recommendations.js';
 import { cachedCatalogSnapshot, cachedSource, catalogFreshness, withCatalogFreshness } from '../lib/cache.js';
 import { settleCatalogSections } from '../lib/catalog-sections.js';
 import { genreCatalogPage } from '../lib/genre-catalog.js';
@@ -221,19 +222,19 @@ catalog.get('/tracks/:id', async (c) => {
 
 const queueRefillSchema = z.object({
   excludedIds: z.array(trackIdSchema.shape.id).max(MAX_QUEUE_EXCLUSIONS),
-  query: searchQuerySchema.shape.q.optional(),
+  recentArtistIds: z.array(artistIdSchema.shape.id).max(5).default([]),
 });
 
 catalog.on(['GET', 'POST'], '/tracks/:id/related', async (c) => {
   const parsed = trackIdSchema.safeParse({ id: c.req.param('id') });
   const country = storefrontQuerySchema.safeParse(c.req.query('country'));
   if (!parsed.success || !country.success) return c.json(fail('invalid song or storefront'), 400);
-  let refill;
+  let refill: QueueRefill | undefined;
   if (c.req.method === 'POST') {
     c.header('Cache-Control', 'no-store');
     const body = queueRefillSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json(fail('invalid queue refill request'), 400);
-    refill = { excludedIds: new Set(body.data.excludedIds), query: body.data.query && normalizeSearch(body.data.query) };
+    refill = { excludedIds: new Set(body.data.excludedIds), recentArtistIds: body.data.recentArtistIds };
   }
   const { id } = parsed.data;
   const tracks = await cachedSource(`track:${country.data}:${id}`, CACHE_TTL_MS.artist, () => itunes.lookupTracks([id], country.data));
@@ -241,9 +242,14 @@ catalog.on(['GET', 'POST'], '/tracks/:id/related', async (c) => {
   const seed = tracks.find((track) => track.id === id);
   if (!seed) return c.json(fail('track not found'), 404);
 
-  const related = await relatedCatalogTracks(seed, country.data, refill);
+  if (refill) {
+    const recommendations = await queueCatalogTracks(seed, country.data, refill);
+    return recommendations ? c.json(ok({ seed, tracks: recommendations })) : catalogUnavailable(c);
+  }
+
+  const related = await relatedCatalogTracks(seed, country.data);
   if (!related) return catalogUnavailable(c);
-  if (!refill && related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
+  if (related.complete) setCacheHeader(c, CACHE_TTL_MS.charts, ['catalog-tracks', `track-${id}`]);
   else c.header('Cache-Control', 'no-store');
   return c.json(ok({ seed, tracks: related.tracks }));
 });

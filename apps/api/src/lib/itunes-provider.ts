@@ -181,14 +181,14 @@ function chartAlbumToAlbum(a: RawChartAlbum): Album {
   };
 }
 
-async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArtist', limit: number, country?: string): Promise<T[] | null> {
+async function searchMusic<T>(term: string, entity: 'song' | 'album' | 'musicArtist', limit: number, country?: string, timeoutMs?: number): Promise<T[] | null> {
   const url = `${SEARCH_URL}?term=${encodeURIComponent(term)}&media=music&entity=${entity}&limit=${limit}${country ? `&country=${country}` : ''}`;
-  const data = await safeFetchJSON<{ results: T[] }>(url);
+  const data = await safeFetchJSON<{ results: T[] }>(url, timeoutMs);
   return Array.isArray(data?.results) ? data.results : null;
 }
 
-export async function searchTracks(term: string, limit = 12, country?: string): Promise<Track[] | null> {
-  const results = await searchMusic<RawTrack>(term, 'song', limit, country);
+export async function searchTracks(term: string, limit = 12, country?: string, timeoutMs?: number): Promise<Track[] | null> {
+  const results = await searchMusic<RawTrack>(term, 'song', limit, country, timeoutMs);
   return results?.filter((r) => r.wrapperType === 'track').map(toTrack) ?? null;
 }
 

@@ -167,7 +167,6 @@ export default function SearchTracks({
                 type="button"
                 aria-label={`Play ${track.title} by ${track.artistName}`}
                 data-play-button
-                data-search-query={query}
                 data-track-id={track.id}
                 data-title={track.title}
                 data-artist={track.artistName}

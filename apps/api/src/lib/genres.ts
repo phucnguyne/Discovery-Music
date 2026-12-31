@@ -53,6 +53,11 @@ const GENRE_TERMS: Record<string, string[]> = {
   classical: ['classical piano', 'classical music'],
 };
 
+export function discoveryGenreTerms(label: string) {
+  const slug = genreSlugForName(label);
+  return Object.hasOwn(GENRE_TERMS, slug) ? [...new Set([label, GENRE_TERMS[slug][0]])] : [label];
+}
+
 export async function findGenre(slug: string) {
   const genre = GENRES.find((g) => g.slug === slug) ?? (await listGenres()).genres.find((g) => g.slug === slug);
   if (!genre) return null;

@@ -9,6 +9,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "node --test tests/smoke.test.mjs",
+    "test:unit": "pnpm --filter @music/api test:unit",
     "test:browser": "node --test tests/browser.test.mjs",
     "test:integration": "pnpm --filter @music/api test:integration"
   },

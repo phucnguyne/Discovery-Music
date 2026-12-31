@@ -25,6 +25,11 @@ const songs = Array.from({ length: 25 }, (_, index) => ({
   releaseDate: new Date(Date.UTC(2026, 0, index + 1)).toISOString(),
   primaryGenreName: 'Pop',
 }));
+const discoverySongs = Array.from({ length: 6 }, (_, index) => ({
+  ...songs[index], trackId: 1100 + index, trackName: `Fixture Discovery ${index + 1}`,
+  artistId: 510 + index, artistName: `Fixture Artist ${index + 1}`,
+  artworkUrl100: `${coverUrl}?song=${1100 + index}`,
+}));
 const album = {
   wrapperType: 'collection', collectionId: 601, artistId: 501,
   collectionName: 'Fixture Album', artistName: artists[0].artistName, artworkUrl100: coverUrl,
@@ -38,6 +43,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, options) => {
   const url = new URL(input);
   const entity = url.searchParams.get('entity');
+  if (url.hostname === 'api.reccobeats.com') return Response.json({ content: [] });
   if (url.hostname === 'music.apple.com') return new Response(null, { status: 503 });
   if (url.hostname === 'rss.marketingtools.apple.com') {
     return Response.json({ feed: { results: url.pathname.endsWith('/songs.json')
@@ -49,7 +55,11 @@ globalThis.fetch = async (input, options) => {
   if (url.hostname !== 'itunes.apple.com') return realFetch(input, options);
   if (url.pathname.includes('/genres')) return Response.json({ 34: { subgenres: { 14: { name: 'Pop' } } } });
   if (url.pathname === '/search') {
-    const covers = url.searchParams.get('term')?.toLowerCase() === 'fixture';
+    const term = url.searchParams.get('term')?.toLowerCase();
+    if (entity === 'song' && (term === 'pop' || term === 'pop hits') && url.searchParams.get('limit') === '80') {
+      return Response.json({ results: [...songs, ...discoverySongs] });
+    }
+    const covers = term === 'fixture';
     const selectedSongs = songs.slice(0, Number(url.searchParams.get('limit'))).map((song) => covers ? song : { ...song, artworkUrl100: undefined });
     return Response.json({ results: entity === 'musicArtist' ? artists : entity === 'album' ? [album] : selectedSongs });
   }
@@ -60,7 +70,7 @@ globalThis.fetch = async (input, options) => {
   const results = entity === 'musicArtist' ? artists.filter((artist) => ids.includes(String(artist.artistId)))
     : entity === 'album' ? ids.includes('501') ? [album] : []
     : entity === 'song' ? songs
-    : songs.filter((song) => ids.includes(String(song.trackId)));
+    : [...songs, ...discoverySongs].filter((song) => ids.includes(String(song.trackId)));
   return Response.json({ results });
 };
 
